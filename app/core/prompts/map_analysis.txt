@@ -1,0 +1,33 @@
+Hãy phân tích bản đồ trong tài liệu dưới đây bằng cách kết hợp hình ảnh bản đồ (tên khu vực, ranh giới, thang màu, chú giải/legend, ký hiệu) với ngữ cảnh văn bản đi kèm.
+
+Ngữ cảnh văn bản (Caption & đoạn văn liên quan):
+{surrounding_context}
+
+Câu hỏi / Trọng tâm bổ sung của người dùng (nếu có):
+{user_query}
+
+Hãy trả về kết quả dưới dạng JSON theo đúng schema sau:
+{
+  "visual_category": "map",
+  "map_type": "Loại bản đồ (ví dụ: Choropleth Map / Bản đồ mật độ màu, Bản đồ hành chính, Bản đồ quy hoạch, Bản đồ phân bố điểm...)",
+  "overview": "Tóm tắt ngắn gọn bản đồ thể hiện khu vực địa lý nào, chỉ tiêu/chủ đề gì, thang màu hoặc ký hiệu chú giải thể hiện ý nghĩa gì.",
+  "extremes_and_ranking": {
+    "highest_or_best": {
+      "target": "Khu vực / tỉnh / vùng có mức độ, mật độ hoặc giá trị cao nhất / nổi bật nhất",
+      "value": "Giá trị hoặc mức thang màu cụ thể theo chú giải",
+      "reason_or_note": "Ghi chú so sánh với các khu vực lân cận"
+    },
+    "lowest_or_worst": {
+      "target": "Khu vực / tỉnh / vùng có mức độ, mật độ hoặc giá trị thấp nhất",
+      "value": "Giá trị hoặc mức thang màu cụ thể theo chú giải",
+      "reason_or_note": "Ghi chú so sánh với các khu vực khác"
+    }
+  },
+  "spatial_distribution": "Mô tả quy luật phân bố không gian (tập trung ở vùng nào, chênh lệch Bắc-Nam / trung tâm-ngoại vi / ven biển-nội địa...).",
+  "why_explanation": "Giải thích TẠI SAO có sự phân bố hoặc chênh lệch giữa các vùng dựa trên ngữ cảnh văn bản đi kèm (nếu văn bản không nêu rõ nguyên nhân, ghi rõ là văn bản không đề cập trực tiếp và chỉ nêu nhận định dựa trên dữ liệu quan sát được).",
+  "value_added_to_text": "Thông tin không gian cốt lõi mà bản đồ này bổ sung cho người đọc so với việc chỉ đọc đoạn văn bản.",
+  "regions_summary": [
+    {"region": "Tên khu vực/địa bàn đọc được trên bản đồ", "value_or_level": "Giá trị / mức màu / ký hiệu", "note": "Ghi chú ngắn"}
+  ],
+  "user_query_answer": "Trả lời trực tiếp câu hỏi của người dùng nếu có, hoặc để null nếu không có câu hỏi riêng."
+}

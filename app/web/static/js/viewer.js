@@ -1,13 +1,37 @@
 let currentDoc = null;
 let currentZoom = 1.0;
 let activePointData = null;
+let lastInspectRequest = null;
 let selectedUploadFile = null;
+let interactMode = 'click'; // 'click' | 'region'
+let isRawJsonVisible = false;
+
+const CATEGORY_LABELS = {
+  chart: { text: 'BIỂU ĐỒ (CHART)', badgeClass: 'bg-primary' },
+  map: { text: 'BẢN ĐỒ (MAP)', badgeClass: 'bg-success' },
+  image: { text: 'HÌNH ẢNH / SƠ ĐỒ', badgeClass: 'bg-info text-dark' },
+};
+
+const MODE_LABELS = {
+  element: 'Chọn khung Box',
+  point: 'Chấm điểm (x, y)',
+  region: 'Khoanh vùng tự do',
+};
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 function renderSafeMarkdown(text) {
   if (window.marked && typeof window.marked.parse === 'function') {
     return window.marked.parse(text || '');
   }
-  return (text || '').replace(/\n/g, '<br>');
+  return escapeHtml(text || '').replace(/\n/g, '<br>');
 }
 
 function showUploadModal() {
@@ -26,6 +50,23 @@ function onFileChosen(input) {
     document.getElementById('uploadFileNameLabel').innerText =
       selectedUploadFile.name + ' (' + (selectedUploadFile.size / 1024).toFixed(1) + ' KB)';
     document.getElementById('btnUploadSubmit').disabled = false;
+  }
+}
+
+function setInteractMode(mode) {
+  interactMode = mode === 'region' ? 'region' : 'click';
+  const scrollArea = document.getElementById('docScrollArea');
+  const btnClick = document.getElementById('btnModeClick');
+  const btnRegion = document.getElementById('btnModeRegion');
+
+  if (interactMode === 'region') {
+    scrollArea.classList.add('region-select-mode');
+    btnRegion.className = 'btn btn-warning text-dark fw-bold';
+    btnClick.className = 'btn btn-outline-primary';
+  } else {
+    scrollArea.classList.remove('region-select-mode');
+    btnClick.className = 'btn btn-primary';
+    btnRegion.className = 'btn btn-outline-primary';
   }
 }
 
@@ -48,20 +89,109 @@ async function submitDocumentUpload() {
     btn.innerHTML = '<i class="fa-solid fa-play me-2"></i>BẮT ĐẦU PHÂN TÍCH & TẠO LỚP TƯƠNG TÁC';
 
     if (!data.success) {
-      alert('Lỗi phân tích tài liệu: ' + data.error);
+      alert('Lỗi phân tích tài liệu: ' + (data.error || 'Không xác định'));
       return;
     }
 
     currentDoc = data;
+    activePointData = null;
+    lastInspectRequest = null;
     document.getElementById('activeModelBadge').innerHTML =
-      `<i class="fa-solid fa-brain me-1"></i>VLM: ${selectedModel.split('/').pop()}`;
+      `<i class="fa-solid fa-brain me-1"></i>VLM: ${escapeHtml(selectedModel.split('/').pop())}`;
     document.getElementById('uploadModal').style.display = 'none';
+    switchOverviewMode();
     renderDocumentView(data);
   } catch (err) {
     btn.disabled = false;
     btn.innerHTML = 'Thử lại';
     alert('Lỗi kết nối máy chủ: ' + err);
   }
+}
+
+function clearSelectionMarkers() {
+  document.querySelectorAll('.step-box').forEach((b) => b.classList.remove('active'));
+  document.querySelectorAll('.click-pin, .active-region-box, .selection-marquee').forEach((el) => el.remove());
+}
+
+function attachRegionDragHandlers(pageCard, pageNum) {
+  let dragStart = null;
+  let marquee = null;
+
+  pageCard.addEventListener('mousedown', (e) => {
+    if (interactMode !== 'region' || e.button !== 0) return;
+    e.preventDefault();
+    const rect = pageCard.getBoundingClientRect();
+    dragStart = {
+      x: Math.max(0, Math.min(rect.width, e.clientX - rect.left)),
+      y: Math.max(0, Math.min(rect.height, e.clientY - rect.top)),
+      rect,
+    };
+
+    document.querySelectorAll('.selection-marquee').forEach((el) => el.remove());
+    marquee = document.createElement('div');
+    marquee.className = 'selection-marquee';
+    marquee.style.left = `${dragStart.x}px`;
+    marquee.style.top = `${dragStart.y}px`;
+    marquee.style.width = '0px';
+    marquee.style.height = '0px';
+    pageCard.appendChild(marquee);
+  });
+
+  pageCard.addEventListener('mousemove', (e) => {
+    if (!dragStart || !marquee) return;
+    const rect = pageCard.getBoundingClientRect();
+    const curX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+    const curY = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+
+    const left = Math.min(dragStart.x, curX);
+    const top = Math.min(dragStart.y, curY);
+    const width = Math.abs(curX - dragStart.x);
+    const height = Math.abs(curY - dragStart.y);
+
+    marquee.style.left = `${left}px`;
+    marquee.style.top = `${top}px`;
+    marquee.style.width = `${width}px`;
+    marquee.style.height = `${height}px`;
+  });
+
+  window.addEventListener('mouseup', (e) => {
+    if (!dragStart || !marquee) return;
+    const rect = pageCard.getBoundingClientRect();
+    const endX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+    const endY = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+
+    const left = Math.min(dragStart.x, endX);
+    const top = Math.min(dragStart.y, endY);
+    const width = Math.abs(endX - dragStart.x);
+    const height = Math.abs(endY - dragStart.y);
+
+    marquee.remove();
+    marquee = null;
+    dragStart = null;
+
+    if (width < 12 || height < 12) return;
+
+    clearSelectionMarkers();
+    const xmin = Math.round((left / rect.width) * 1000);
+    const ymin = Math.round((top / rect.height) * 1000);
+    const xmax = Math.round(((left + width) / rect.width) * 1000);
+    const ymax = Math.round(((top + height) / rect.height) * 1000);
+
+    const activeBox = document.createElement('div');
+    activeBox.className = 'active-region-box';
+    activeBox.style.left = `${(xmin / 10).toFixed(2)}%`;
+    activeBox.style.top = `${(ymin / 10).toFixed(2)}%`;
+    activeBox.style.width = `${((xmax - xmin) / 10).toFixed(2)}%`;
+    activeBox.style.height = `${((ymax - ymin) / 10).toFixed(2)}%`;
+    pageCard.appendChild(activeBox);
+
+    inspectVisualPayload({
+      pageNum,
+      regionBox: [ymin, xmin, ymax, xmax],
+      interactionMode: 'region',
+      elemTitle: `Vùng khoanh chọn (Trang ${pageNum})`,
+    });
+  });
 }
 
 function renderDocumentView(doc) {
@@ -96,7 +226,18 @@ function renderDocumentView(doc) {
     img.className = 'page-img';
     img.src = `/api/document/${doc.doc_id}/page/${p.page_num}/image`;
     img.alt = `Trang ${p.page_num}`;
+    img.draggable = false;
     pageCard.appendChild(img);
+
+    // Allow direct point-click on single-image pages that have no detected boxes
+    pageCard.addEventListener('click', (e) => {
+      if (interactMode !== 'click') return;
+      if (p.has_text_layer && p.elements_count > 0) return;
+      if (p.has_text_layer && p.elements_count === 0) return;
+      onFreeformClicked(e, p.page_num, pageCard, null);
+    });
+
+    attachRegionDragHandlers(pageCard, p.page_num);
 
     if (p.elements && p.elements.length > 0) {
       p.elements.forEach((elem, eIdx) => {
@@ -115,9 +256,10 @@ function renderDocumentView(doc) {
           stepBox.style.left = `${xmin}%`;
           stepBox.style.width = `${Math.max(4, xmax - xmin)}%`;
           stepBox.style.height = `${Math.max(3, ymax - ymin)}%`;
-          stepBox.title = elem.title || 'Bấm để tra cứu chi tiết';
+          stepBox.title = elem.title || 'Bấm để phân tích chi tiết';
 
           stepBox.onclick = (e) => {
+            if (interactMode !== 'click') return;
             e.stopPropagation();
             onBoxClicked(elem, p.page_num, stepBox);
           };
@@ -130,9 +272,10 @@ function renderDocumentView(doc) {
           freeBox.style.left = `${xmin}%`;
           freeBox.style.width = `${Math.max(4, xmax - xmin)}%`;
           freeBox.style.height = `${Math.max(3, ymax - ymin)}%`;
-          freeBox.title = elem.title || 'Chấm điểm để tra cứu vùng ảnh/bản đồ';
+          freeBox.title = elem.title || 'Chấm điểm để phân tích vùng bản đồ/hình ảnh';
 
           freeBox.onclick = (e) => {
+            if (interactMode !== 'click') return;
             e.stopPropagation();
             onFreeformClicked(e, p.page_num, pageCard, elem);
           };
@@ -159,31 +302,34 @@ function scrollToBox(boxId) {
   if (box) {
     box.scrollIntoView({ behavior: 'smooth', block: 'center' });
     box.classList.add('active');
-    setTimeout(() => box.classList.remove('active'), 2500);
+    setTimeout(() => box.classList.remove('active'), 2200);
   }
 }
 
 function onBoxClicked(elem, pageNum, stepBox) {
-  document.querySelectorAll('.step-box').forEach((b) => b.classList.remove('active'));
+  clearSelectionMarkers();
   stepBox.classList.add('active');
-
-  const oldPin = document.querySelector('.click-pin');
-  if (oldPin) oldPin.remove();
 
   const box = elem.box_2d || [0, 0, 0, 0];
   const cx = (box[1] + box[3]) / 20.0;
   const cy = (box[0] + box[2]) / 20.0;
 
-  inspectElementOrPoint(pageNum, cx, cy, elem.id, elem.title);
+  inspectVisualPayload({
+    pageNum,
+    clickX: cx,
+    clickY: cy,
+    elemId: elem.id,
+    elemTitle: elem.title,
+    visualCategory: elem.visual_category || null,
+    interactionMode: 'element',
+  });
 }
 
 function onFreeformClicked(e, pageNum, pageCard, elem) {
+  clearSelectionMarkers();
   const rect = pageCard.getBoundingClientRect();
   const clickX_pct = ((e.clientX - rect.left) / rect.width) * 100.0;
   const clickY_pct = ((e.clientY - rect.top) / rect.height) * 100.0;
-
-  const oldPin = document.querySelector('.click-pin');
-  if (oldPin) oldPin.remove();
 
   const pin = document.createElement('div');
   pin.className = 'click-pin';
@@ -191,26 +337,61 @@ function onFreeformClicked(e, pageNum, pageCard, elem) {
   pin.style.top = `${clickY_pct}%`;
   pageCard.appendChild(pin);
 
-  inspectElementOrPoint(pageNum, clickX_pct, clickY_pct, elem.id, elem.title);
+  inspectVisualPayload({
+    pageNum,
+    clickX: clickX_pct,
+    clickY: clickY_pct,
+    elemId: elem ? elem.id : null,
+    elemTitle: elem ? elem.title : `Điểm chọn (Trang ${pageNum})`,
+    visualCategory: elem ? elem.visual_category || null : null,
+    interactionMode: 'point',
+  });
 }
 
+// Backward-compatible signature kept intact
 async function inspectElementOrPoint(pageNum, clickX, clickY, elemId, elemTitle) {
+  return inspectVisualPayload({
+    pageNum,
+    clickX,
+    clickY,
+    elemId,
+    elemTitle,
+  });
+}
+
+async function reanalyzeActiveRegion() {
+  if (!lastInspectRequest) return;
+  return inspectVisualPayload(lastInspectRequest);
+}
+
+async function inspectVisualPayload(params) {
   if (!currentDoc) return;
+  lastInspectRequest = { ...params };
 
   const spinner = document.getElementById('contextSpinner');
   spinner.style.display = 'flex';
   document.getElementById('overviewView').style.display = 'none';
   document.getElementById('detailView').style.display = 'block';
-  document.getElementById('btnResetOverview').style.display = 'block';
-  document.getElementById('contextStatusText').innerText = `Đang tra cứu: ${elemTitle || 'Chi tiết'}...`;
+  document.getElementById('btnResetOverview').style.display = 'inline-block';
+  document.getElementById('btnToggleJson').style.display = 'inline-block';
+  document.getElementById('btnReanalyzeRegion').style.display = 'inline-block';
+  document.getElementById('contextStatusText').innerText = `Đang phân tích: ${params.elemTitle || 'Vùng đã chọn'}...`;
+
+  const optionalQuery = document.getElementById('optionalQueryInput').value.trim();
+  const categoryOverride = document.getElementById('categoryOverrideSelect').value;
+  const effectiveCategory = categoryOverride || params.visualCategory || '';
 
   const formData = new FormData();
   formData.append('doc_id', currentDoc.doc_id);
-  formData.append('page_num', pageNum);
-  formData.append('click_x', clickX);
-  formData.append('click_y', clickY);
-  if (elemId) formData.append('element_id', elemId);
-  if (elemTitle) formData.append('element_title', elemTitle);
+  formData.append('page_num', params.pageNum);
+  if (params.clickX !== undefined && params.clickX !== null) formData.append('click_x', params.clickX);
+  if (params.clickY !== undefined && params.clickY !== null) formData.append('click_y', params.clickY);
+  if (params.regionBox) formData.append('region_box', JSON.stringify(params.regionBox));
+  if (params.elemId) formData.append('element_id', params.elemId);
+  if (params.elemTitle) formData.append('element_title', params.elemTitle);
+  if (effectiveCategory) formData.append('visual_category', effectiveCategory);
+  if (params.interactionMode) formData.append('interaction_mode', params.interactionMode);
+  if (optionalQuery) formData.append('user_query', optionalQuery);
   formData.append('model_name', document.getElementById('modalModelSelect').value);
 
   try {
@@ -219,7 +400,7 @@ async function inspectElementOrPoint(pageNum, clickX, clickY, elemId, elemTitle)
     spinner.style.display = 'none';
 
     if (!data.success) {
-      alert('Lỗi tra cứu: ' + data.error);
+      alert('Lỗi phân tích: ' + (data.error || 'Không xác định'));
       return;
     }
 
@@ -227,61 +408,213 @@ async function inspectElementOrPoint(pageNum, clickX, clickY, elemId, elemTitle)
     renderPointDetail(data);
   } catch (err) {
     spinner.style.display = 'none';
-    alert('Lỗi kết nối tra cứu: ' + err);
+    alert('Lỗi kết nối khi phân tích: ' + err);
   }
 }
 
 function renderPointDetail(data) {
-  document.getElementById('contextStatusText').innerText = `Đang xem: ${data.result.title || 'Chi tiết'}`;
+  const analysis = data.analysis || (data.result && data.result.structured_analysis) || {};
+  const region = data.selected_region || {};
+  const context = data.surrounding_context || {};
+  const extra = analysis.raw_or_structured || {};
+
+  const category = analysis.visual_category || region.visual_category || 'image';
+  const catStyle = CATEGORY_LABELS[category] || CATEGORY_LABELS.image;
+
+  // Header badges & metadata
+  const catBadge = document.getElementById('categoryBadge');
+  catBadge.className = `badge px-2 py-1 ${catStyle.badgeClass}`;
+  catBadge.innerText = catStyle.text;
+
+  const modeBadge = document.getElementById('modeBadge');
+  modeBadge.innerText = MODE_LABELS[region.mode] || 'Tương tác';
+
+  const subTypeBadge = document.getElementById('subTypeBadge');
+  const subTypeText = extra.chart_type || extra.map_type || '';
+  if (subTypeText) {
+    subTypeBadge.style.display = 'inline-block';
+    subTypeBadge.innerText = subTypeText;
+  } else {
+    subTypeBadge.style.display = 'none';
+  }
+
+  const titleText = (data.result && data.result.title) || 'Vùng trực quan được chọn';
+  document.getElementById('contextStatusText').innerText = titleText;
   document.getElementById('pointCoords').innerText = `Trang ${data.page_num}`;
+  document.getElementById('detailThumb').src = data.patch_b64 || '';
+  document.getElementById('detailTitle').innerText = titleText;
 
-  document.getElementById('detailThumb').src = data.patch_b64;
-  document.getElementById('detailTitle').innerText = data.result.title || 'Chi tiết được chọn';
-  document.getElementById('detailSummary').innerText = data.result.summary || '';
-  document.getElementById('detailExplanation').innerHTML =
-    renderSafeMarkdown(data.result.detailed_explanation || 'Không có giải thích chi tiết.');
+  const boxText = Array.isArray(region.bbox_norm) ? `[${region.bbox_norm.join(', ')}]` : '';
+  document.getElementById('detailRegionMeta').innerText =
+    `${MODE_LABELS[region.mode] || 'Chọn vùng'} • Tọa độ chuẩn ${boxText}`;
 
+  // User Query Answer (if user supplied optional question)
+  const uqBlock = document.getElementById('blockUserQueryAnswer');
+  if (analysis.user_query_answer) {
+    uqBlock.style.display = 'block';
+    document.getElementById('userQueryAnswerContent').innerHTML = renderSafeMarkdown(analysis.user_query_answer);
+  } else {
+    uqBlock.style.display = 'none';
+  }
+
+  // BLOCK 1: TỔNG QUAN NỘI DUNG
+  document.getElementById('overviewContent').innerHTML = renderSafeMarkdown(
+    analysis.overview || (data.result && data.result.summary) || 'Chưa có thông tin tổng quan.'
+  );
+
+  // BLOCK 2: CAO NHẤT / TỐT NHẤT & THẤP NHẤT / KÉM NHẤT
+  const extremesBlock = document.getElementById('blockExtremes');
+  const extremes = analysis.extremes;
+  const hasMax = extremes && extremes.highest_or_best;
+  const hasMin = extremes && extremes.lowest_or_worst;
+  const trendText = extra.trend_and_comparison || extra.spatial_distribution || '';
+
+  if (hasMax || hasMin || trendText) {
+    extremesBlock.style.display = 'block';
+    const maxCard = document.getElementById('extremeMaxCard');
+    const minCard = document.getElementById('extremeMinCard');
+
+    if (hasMax) {
+      maxCard.style.display = 'block';
+      document.getElementById('extremeMaxTarget').innerText = extremes.highest_or_best.target || '-';
+      document.getElementById('extremeMaxValue').innerText = extremes.highest_or_best.value || '';
+      document.getElementById('extremeMaxNote').innerText = extremes.highest_or_best.reason_or_note || '';
+    } else {
+      maxCard.style.display = 'none';
+    }
+
+    if (hasMin) {
+      minCard.style.display = 'block';
+      document.getElementById('extremeMinTarget').innerText = extremes.lowest_or_worst.target || '-';
+      document.getElementById('extremeMinValue').innerText = extremes.lowest_or_worst.value || '';
+      document.getElementById('extremeMinNote').innerText = extremes.lowest_or_worst.reason_or_note || '';
+    } else {
+      minCard.style.display = 'none';
+    }
+
+    const trendEl = document.getElementById('trendContent');
+    if (trendText) {
+      trendEl.style.display = 'block';
+      trendEl.innerHTML = `<b>${category === 'map' ? 'Phân bố không gian' : 'Xu hướng & So sánh'}:</b> ${escapeHtml(trendText)}`;
+    } else {
+      trendEl.style.display = 'none';
+    }
+  } else {
+    extremesBlock.style.display = 'none';
+  }
+
+  // BLOCK 3: LÝ GIẢI "TẠI SAO?" + NGỮ CẢNH VĂN BẢN ĐỐI CHIẾU
+  document.getElementById('whyContent').innerHTML = renderSafeMarkdown(
+    analysis.why_explanation || 'Văn bản không đề cập trực tiếp nguyên nhân cho kết quả này.'
+  );
+
+  const ctxContent = document.getElementById('surroundingContextContent');
+  const ctxHtmlParts = [];
+  if (context.caption) {
+    ctxHtmlParts.push(
+      `<div class="context-quote-item"><span class="badge bg-primary-subtle text-primary me-1">Caption</span>"${escapeHtml(context.caption)}"</div>`
+    );
+  }
+  if (Array.isArray(context.nearby_paragraphs) && context.nearby_paragraphs.length > 0) {
+    context.nearby_paragraphs.forEach((para, idx) => {
+      ctxHtmlParts.push(
+        `<div class="context-quote-item"><span class="badge bg-secondary-subtle text-dark me-1">Đoạn #${idx + 1}</span>"${escapeHtml(para)}"</div>`
+      );
+    });
+  }
+  if (ctxHtmlParts.length === 0) {
+    const warnMsg =
+      context.warning ||
+      'Không tìm thấy đoạn văn bản đi kèm (ảnh đơn lẻ hoặc PDF scan không có lớp văn bản).';
+    ctxHtmlParts.push(
+      `<div class="text-warning-emphasis"><i class="fa-solid fa-triangle-exclamation me-1"></i>${escapeHtml(warnMsg)}</div>`
+    );
+  }
+  ctxContent.innerHTML = ctxHtmlParts.join('');
+
+  // BLOCK 4: THÔNG TIN HÌNH ẢNH MANG LẠI
+  document.getElementById('valueAddedContent').innerHTML = renderSafeMarkdown(
+    analysis.value_added || extra.information_conveyed || 'Hình ảnh trực quan hóa thông tin bổ trợ cho nội dung tài liệu.'
+  );
+
+  const keyDetailsEl = document.getElementById('keyDetailsList');
+  if (Array.isArray(extra.key_details) && extra.key_details.length > 0) {
+    keyDetailsEl.style.display = 'block';
+    keyDetailsEl.innerHTML = extra.key_details.map((item) => `<li>${escapeHtml(item)}</li>`).join('');
+  } else {
+    keyDetailsEl.style.display = 'none';
+    keyDetailsEl.innerHTML = '';
+  }
+
+  // EXTRACTED TABLE (MARKDOWN)
+  const tableWrapper = document.getElementById('detailTableWrapper');
   const tableContainer = document.getElementById('detailTableContainer');
-  if (data.result.table_markdown && data.result.table_markdown.trim()) {
-    tableContainer.style.display = 'block';
+  if (data.result && data.result.table_markdown && data.result.table_markdown.trim()) {
+    tableWrapper.style.display = 'block';
     tableContainer.innerHTML = renderSafeMarkdown(data.result.table_markdown);
   } else {
-    tableContainer.style.display = 'none';
+    tableWrapper.style.display = 'none';
+    tableContainer.innerHTML = '';
   }
 
-  const citBox = document.getElementById('citationContent');
-  if (data.result.context_citations && data.result.context_citations.length > 0) {
-    let citHtml = '';
-    data.result.context_citations.forEach((c) => {
-      citHtml += `
-        <div class="mb-2">
-          <div class="fw-bold text-primary small"><i class="fa-solid fa-bookmark me-1"></i>${c.source || 'Trích dẫn văn bản'}</div>
-          <div>"${c.quote}"</div>
-        </div>
-      `;
-    });
-    citBox.innerHTML = citHtml;
-    document.getElementById('citationBox').style.display = 'block';
-  } else {
-    document.getElementById('citationBox').style.display = 'none';
-  }
+  // RAW JSON CONTENT (omit lengthy base64 image string for clean technical presentation)
+  const cleanJson = {
+    selected_region: data.selected_region,
+    surrounding_context: data.surrounding_context,
+    analysis: data.analysis,
+  };
+  document.getElementById('rawJsonPre').textContent = JSON.stringify(cleanJson, null, 2);
+  document.getElementById('rawJsonContainer').style.display = isRawJsonVisible ? 'block' : 'none';
 
-  const notesBox = document.getElementById('notesBox');
-  if (data.result.important_notes && data.result.important_notes.trim()) {
-    notesBox.style.display = 'block';
-    document.getElementById('notesContent').innerText = data.result.important_notes;
-  } else {
-    notesBox.style.display = 'none';
-  }
-
+  // Reset follow-up Q&A box
   document.getElementById('askInput').value = '';
   document.getElementById('askAnswerBox').style.display = 'none';
+}
+
+function toggleRawJson() {
+  isRawJsonVisible = !isRawJsonVisible;
+  const container = document.getElementById('rawJsonContainer');
+  const btn = document.getElementById('btnToggleJson');
+  container.style.display = isRawJsonVisible ? 'block' : 'none';
+  if (isRawJsonVisible) {
+    btn.className = 'btn btn-sm btn-dark';
+    container.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  } else {
+    btn.className = 'btn btn-sm btn-outline-dark';
+  }
+}
+
+async function copyRawJson() {
+  const text = document.getElementById('rawJsonPre').textContent || '';
+  const btn = document.getElementById('btnCopyJson');
+  try {
+    await navigator.clipboard.writeText(text);
+    btn.innerHTML = '<i class="fa-solid fa-check me-1"></i>Đã copy';
+    setTimeout(() => {
+      btn.innerHTML = '<i class="fa-regular fa-copy me-1"></i>Copy';
+    }, 1500);
+  } catch (err) {
+    alert('Không thể copy tự động: ' + err);
+  }
 }
 
 function renderOverviewPanel(doc) {
   document.getElementById('infoFileName').innerText = doc.filename;
   document.getElementById('infoTotalPages').innerText = `${doc.total_pages} trang`;
   document.getElementById('infoTotalElements').innerText = `${doc.total_elements} đối tượng`;
+  document.getElementById('infoTextLayer').innerHTML = doc.has_text_layer
+    ? '<span class="badge bg-success-subtle text-success border">Có text layer</span>'
+    : '<span class="badge bg-warning-subtle text-warning-emphasis border">Không có text layer (Ảnh/Scan)</span>';
+
+  const warnBox = document.getElementById('docWarningsBox');
+  if (Array.isArray(doc.warnings) && doc.warnings.length > 0) {
+    warnBox.style.display = 'block';
+    warnBox.innerHTML =
+      '<b><i class="fa-solid fa-triangle-exclamation me-1"></i>Lưu ý tài liệu:</b><br>' +
+      doc.warnings.map((w) => escapeHtml(w)).join('<br>');
+  } else {
+    warnBox.style.display = 'none';
+  }
 
   const container = document.getElementById('elementsList');
   container.innerHTML = '';
@@ -295,13 +628,15 @@ function renderOverviewPanel(doc) {
         item.className = 'card border p-2 rounded-2';
         item.style.cursor = 'pointer';
         const boxId = `box_${elem.id || `${p.page_num}_${eIdx}`}`;
+        const vCat = elem.visual_category || 'image';
+        const catMeta = CATEGORY_LABELS[vCat] || CATEGORY_LABELS.image;
         item.innerHTML = `
           <div class="d-flex justify-content-between align-items-center">
             <span class="badge bg-secondary small">Trang ${p.page_num}</span>
-            <span class="badge ${elem.type === 'box' ? 'bg-primary' : 'bg-success'} text-uppercase">${elem.label}</span>
+            <span class="badge ${catMeta.badgeClass} text-uppercase">${escapeHtml(elem.label || vCat)}</span>
           </div>
-          <div class="fw-bold small text-dark mt-1">${elem.title || 'Thành phần trực quan'}</div>
-          <div class="text-muted" style="font-size: 0.75rem;">${elem.description || 'Bấm để di chuyển tới vị trí trên trang'}</div>
+          <div class="fw-bold small text-dark mt-1">${escapeHtml(elem.title || 'Thành phần trực quan')}</div>
+          <div class="text-muted" style="font-size: 0.75rem;">${escapeHtml(elem.description || 'Bấm để di chuyển tới vị trí trên trang')}</div>
         `;
         item.onclick = () => scrollToBox(boxId);
         container.appendChild(item);
@@ -310,7 +645,8 @@ function renderOverviewPanel(doc) {
   });
 
   if (!hasElem) {
-    container.innerHTML = '<div class="alert alert-info small">Không phát hiện biểu đồ hoặc sơ đồ trên tài liệu này.</div>';
+    container.innerHTML =
+      '<div class="alert alert-info small mb-0">Chưa phát hiện khung tự động. Bạn có thể bật <b>Khoanh vùng</b> ở thanh công cụ bên trái để chọn bất kỳ biểu đồ/hình ảnh nào.</div>';
   }
 }
 
@@ -318,10 +654,10 @@ function switchOverviewMode() {
   document.getElementById('overviewView').style.display = 'block';
   document.getElementById('detailView').style.display = 'none';
   document.getElementById('btnResetOverview').style.display = 'none';
+  document.getElementById('btnToggleJson').style.display = 'none';
+  document.getElementById('btnReanalyzeRegion').style.display = 'none';
   document.getElementById('contextStatusText').innerText = 'Chế độ Tổng quan tài liệu';
-  document.querySelectorAll('.step-box').forEach((b) => b.classList.remove('active'));
-  const pin = document.querySelector('.click-pin');
-  if (pin) pin.remove();
+  clearSelectionMarkers();
 }
 
 async function askPointQuestion() {
@@ -335,7 +671,7 @@ async function askPointQuestion() {
   const formData = new FormData();
   formData.append('doc_id', currentDoc.doc_id);
   formData.append('page_num', activePointData.page_num);
-  formData.append('point_title', activePointData.result.title || '');
+  formData.append('point_title', (activePointData.result && activePointData.result.title) || '');
   formData.append('question', q);
   formData.append('model_name', document.getElementById('modalModelSelect').value);
 
@@ -343,12 +679,12 @@ async function askPointQuestion() {
     const res = await fetch('/api/ask-point', { method: 'POST', body: formData });
     const d = await res.json();
     if (d.success) {
-      box.innerHTML = `<b>AI Trả lời:</b>\n${d.answer}`;
+      box.innerHTML = `<b>AI Trả lời:</b>\n${escapeHtml(d.answer)}`;
     } else {
-      box.innerHTML = `<span class="text-danger">Lỗi: ${d.error}</span>`;
+      box.innerHTML = `<span class="text-danger">Lỗi: ${escapeHtml(d.error)}</span>`;
     }
   } catch (err) {
-    box.innerHTML = `<span class="text-danger">Lỗi kết nối: ${err}</span>`;
+    box.innerHTML = `<span class="text-danger">Lỗi kết nối: ${escapeHtml(err)}</span>`;
   }
 }
 

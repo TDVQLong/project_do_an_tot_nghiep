@@ -18,7 +18,7 @@
       Trình đọc & Bóc tách Tài liệu Thông minh (Interactive Document AI)
     </span>
     <div class="brand-subtitle">
-      Đề tài tốt nghiệp: Trích xuất thông tin từ biểu đồ, hình ảnh trong văn bản | SV: <b>Trần Đặng Vương Quốc Long</b> (KHMT K22A)
+      Đề tài tốt nghiệp: Trích xuất thông tin từ biểu đồ, bản đồ & hình ảnh trong văn bản | SV: <b>Trần Đặng Vương Quốc Long</b> (KHMT K22A)
     </div>
   </div>
   <div class="d-flex align-items-center gap-2">
@@ -35,10 +35,20 @@
   <!-- CỘT TRÁI: CONTINUOUS FULL-A4 DOCUMENT VIEWER -->
   <div class="doc-viewer-pane">
     <div class="doc-toolbar">
-      <div class="d-flex align-items-center gap-2">
+      <div class="d-flex align-items-center gap-2 flex-wrap">
         <span class="text-muted small fw-bold"><i class="fa-solid fa-map me-1"></i>Trang:</span>
         <div id="pagesNavPills" class="btn-group btn-group-sm"></div>
+        <div class="vr mx-1"></div>
+        <div class="btn-group btn-group-sm" role="group" aria-label="Chế độ tương tác">
+          <button type="button" class="btn btn-primary" id="btnModeClick" onclick="setInteractMode('click')" title="Bấm vào khung Box hoặc chấm điểm trên bản đồ/ảnh">
+            <i class="fa-solid fa-hand-pointer me-1"></i>Click Box / Điểm
+          </button>
+          <button type="button" class="btn btn-outline-primary" id="btnModeRegion" onclick="setInteractMode('region')" title="Kéo chuột khoanh vùng bất kỳ trên tài liệu để phân tích">
+            <i class="fa-solid fa-crop-simple me-1"></i>Khoanh vùng
+          </button>
+        </div>
       </div>
+
       <div class="d-flex align-items-center gap-2">
         <span class="badge bg-light text-dark border small" id="docStatsBadge">Chưa tải tài liệu</span>
         <button class="btn btn-sm btn-outline-secondary" onclick="changeZoom(-0.1)" title="Thu nhỏ">
@@ -58,7 +68,7 @@
       <div class="text-center py-5 text-muted" id="emptyDocPlaceholder">
         <i class="fa-regular fa-file-pdf fa-4x opacity-50 mb-3 text-primary"></i>
         <h5>Chưa có tài liệu nào được mở</h5>
-        <p class="small text-secondary">Tải lên tệp PDF hoặc ảnh chứa biểu đồ / sơ đồ để bắt đầu tương tác trực tiếp.</p>
+        <p class="small text-secondary">Tải lên tệp PDF hoặc ảnh chứa biểu đồ, bản đồ, sơ đồ để bắt đầu tương tác trực tiếp.</p>
         <button class="btn btn-primary btn-sm mt-2" onclick="showUploadModal()">
           <i class="fa-solid fa-cloud-arrow-up me-1"></i>Chọn tài liệu từ máy tính
         </button>
@@ -71,32 +81,60 @@
     <div class="context-header">
       <div>
         <h6 class="fw-bold mb-0 text-dark">
-          <i class="fa-solid fa-circle-nodes text-primary me-2"></i>Bảng Tri thức & Ngữ cảnh Động
+          <i class="fa-solid fa-circle-nodes text-primary me-2"></i>Bảng Phân tích & Ngữ cảnh Động
         </h6>
         <span class="small text-muted" id="contextStatusText">Chế độ Tổng quan tài liệu</span>
       </div>
-      <button class="btn btn-sm btn-outline-secondary" onclick="switchOverviewMode()" id="btnResetOverview" style="display:none;">
-        <i class="fa-solid fa-arrow-rotate-left me-1"></i>Về Tổng quan
-      </button>
+      <div class="d-flex align-items-center gap-1">
+        <button class="btn btn-sm btn-outline-dark" onclick="toggleRawJson()" id="btnToggleJson" style="display:none;" title="Bật/tắt xem JSON gốc phục vụ báo cáo kỹ thuật">
+          <i class="fa-solid fa-code me-1"></i>JSON gốc
+        </button>
+        <button class="btn btn-sm btn-outline-secondary" onclick="switchOverviewMode()" id="btnResetOverview" style="display:none;">
+          <i class="fa-solid fa-arrow-rotate-left me-1"></i>Tổng quan
+        </button>
+      </div>
+    </div>
+
+    <!-- THANH CÂU HỎI TÙY CHỌN & BỘ LỌC LOẠI ĐỐI TƯỢNG -->
+    <div class="query-bar">
+      <div class="d-flex gap-2 align-items-center mb-1">
+        <label class="small fw-bold text-secondary mb-0" for="optionalQueryInput">
+          <i class="fa-solid fa-magnifying-glass-plus me-1 text-primary"></i>Câu hỏi / Trọng tâm tùy chọn:
+        </label>
+        <select class="form-select form-select-sm ms-auto" id="categoryOverrideSelect" style="width: 145px;" title="Loại đối tượng trực quan gửi cho VLM">
+          <option value="" selected>Loại: Tự động</option>
+          <option value="chart">Biểu đồ (Chart)</option>
+          <option value="map">Bản đồ (Map)</option>
+          <option value="image">Hình ảnh / Sơ đồ</option>
+        </select>
+      </div>
+      <div class="input-group input-group-sm">
+        <input type="text" class="form-control" id="optionalQueryInput" placeholder="Tùy chọn: nhập câu hỏi trước khi bấm hoặc bấm phân tích lại...">
+        <button class="btn btn-outline-primary fw-semibold" id="btnReanalyzeRegion" onclick="reanalyzeActiveRegion()" style="display:none;" title="Phân tích lại vùng đang chọn kèm câu hỏi này">
+          <i class="fa-solid fa-rotate me-1"></i>Phân tích lại
+        </button>
+      </div>
     </div>
 
     <div class="context-body position-relative" id="contextBody">
       <div class="loading-spinner" id="contextSpinner">
         <div class="text-center">
           <div class="spinner-border text-primary" role="status"></div>
-          <h6 class="mt-2 fw-bold text-dark">VLM đang phân tích chi tiết & liên kết văn bản...</h6>
+          <h6 class="mt-2 fw-bold text-dark">VLM đang phân tích ảnh & đối chiếu ngữ cảnh...</h6>
           <p class="small text-muted mb-0">Tầng 3 (Visual Grounding) + Tầng 4 (Multimodal Reasoning)</p>
         </div>
       </div>
 
-      <!-- VIEW 1: TỔNG QUAN -->
+      <!-- VIEW 1: TỔNG QUAN TÀI LIỆU -->
       <div id="overviewView">
+        <div id="docWarningsBox" class="alert alert-warning border-0 rounded-3 p-2 px-3 small mb-3" style="display:none;"></div>
+
         <div class="alert alert-primary border-0 rounded-3 p-3 mb-3">
           <h6 class="fw-bold mb-1"><i class="fa-solid fa-lightbulb me-2"></i>Hướng dẫn tương tác:</h6>
           <p class="small mb-0">
-            • <b>Biểu đồ & Sơ đồ quy trình:</b> Nhấp trực tiếp vào <b>khung viền xanh trong suốt</b> (không che hình gốc).<br>
-            • <b>Bản đồ & Hình ảnh tự do:</b> Chấm chuột trực tiếp vào vị trí cần tra cứu.<br>
-            • <b>Văn bản thường:</b> Giữ nguyên 100% nội dung gốc để đọc và làm nguồn trích dẫn ngữ cảnh.
+            • <b>Biểu đồ & Sơ đồ:</b> Bấm trực tiếp vào <b>khung viền xanh trong suốt</b> (không che hình gốc).<br>
+            • <b>Bản đồ & Hình ảnh:</b> Chấm chuột vào điểm cần xem, hoặc bật <b>Khoanh vùng</b> để kéo chọn khu vực bất kỳ.<br>
+            • <b>Hỏi sâu thêm:</b> Nhập câu hỏi ở thanh phía trên trước khi bấm hoặc bấm <b>Phân tích lại</b>.
           </p>
         </div>
 
@@ -105,64 +143,130 @@
           <ul class="list-unstyled small mb-0">
             <li class="mb-1"><b>Tên file:</b> <span id="infoFileName">-</span></li>
             <li class="mb-1"><b>Số trang:</b> <span id="infoTotalPages">-</span></li>
-            <li><b>Số thành phần trực quan phát hiện:</b> <span class="badge bg-success" id="infoTotalElements">0</span></li>
+            <li class="mb-1"><b>Lớp văn bản (Text layer):</b> <span id="infoTextLayer">-</span></li>
+            <li><b>Thành phần trực quan phát hiện:</b> <span class="badge bg-success" id="infoTotalElements">0</span></li>
           </ul>
         </div>
 
         <h6 class="fw-bold text-dark mb-2">
-          <i class="fa-solid fa-diagram-project me-2 text-primary"></i>Danh mục Biểu đồ & Sơ đồ trong văn bản:
+          <i class="fa-solid fa-diagram-project me-2 text-primary"></i>Danh mục Biểu đồ, Bản đồ & Hình ảnh:
         </h6>
         <div id="elementsList" class="d-flex flex-column gap-2">
           <div class="text-muted small">Chưa có dữ liệu phân tích.</div>
         </div>
       </div>
 
-      <!-- VIEW 2: CHI TIẾT VÙNG ĐƯỢC CHỌN -->
+      <!-- VIEW 2: CHI TIẾT KẾT QUẢ PHÂN TÍCH (4 KHỐI RÕ RÀNG) -->
       <div id="detailView" style="display:none;">
-        <div class="d-flex justify-content-between align-items-center mb-2">
-          <span class="badge bg-danger px-2 py-1" id="pointBadge">
-            <i class="fa-solid fa-cube me-1"></i>ĐANG CHỌN
-          </span>
-          <span class="small text-muted" id="pointCoords">Trang 1</span>
+        <!-- Header Metadata -->
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-1 mb-2">
+          <div class="d-flex align-items-center gap-1">
+            <span class="badge bg-primary px-2 py-1" id="categoryBadge">BIỂU ĐỒ</span>
+            <span class="badge bg-secondary-subtle text-dark border px-2 py-1" id="modeBadge">Box</span>
+            <span class="badge bg-info-subtle text-dark border px-2 py-1" id="subTypeBadge" style="display:none;"></span>
+          </div>
+          <span class="small text-muted fw-semibold" id="pointCoords">Trang 1</span>
         </div>
 
+        <!-- Vùng ảnh crop zoom-in -->
         <div class="inspection-card">
           <div class="d-flex gap-3 align-items-center">
             <img id="detailThumb" src="" class="local-crop-thumb" alt="Vùng phóng to cục bộ">
-            <div>
-              <h6 class="fw-bold text-primary mb-1" id="detailTitle">Thành phần được chọn</h6>
-              <p class="small text-muted mb-0" id="detailSummary">Tóm tắt nội dung...</p>
+            <div class="min-w-0">
+              <h6 class="fw-bold text-dark mb-1" id="detailTitle">Thành phần được chọn</h6>
+              <div class="small text-muted" id="detailRegionMeta">Vùng trực quan đã chọn</div>
             </div>
           </div>
         </div>
 
-        <h6 class="fw-bold text-dark mb-2">
-          <i class="fa-solid fa-list-check me-2 text-primary"></i>Trích xuất số liệu / Giải thích chi tiết:
-        </h6>
-        <div id="detailExplanation" class="small text-secondary mb-3" style="line-height: 1.6;"></div>
-
-        <div id="detailTableContainer" class="table-responsive small mb-3" style="display:none;"></div>
-
-        <div class="citation-box" id="citationBox" style="display:none;">
-          <h6 class="fw-bold text-primary mb-1">
-            <i class="fa-solid fa-scale-balanced me-2"></i>Ngữ cảnh & Trích dẫn văn bản liên quan:
-          </h6>
-          <div id="citationContent" class="fst-italic text-dark"></div>
+        <!-- Trả lời câu hỏi bổ sung (nếu có) -->
+        <div class="query-answer-card mb-3" id="blockUserQueryAnswer" style="display:none;">
+          <div class="analysis-block-title text-primary">
+            <i class="fa-solid fa-bullseye me-1"></i>Trả lời trọng tâm câu hỏi của bạn
+          </div>
+          <div class="small text-dark" id="userQueryAnswerContent"></div>
         </div>
 
-        <div class="notes-box" id="notesBox" style="display:none;">
-          <h6 class="fw-bold text-warning-emphasis mb-1">
-            <i class="fa-solid fa-triangle-exclamation me-2"></i>Lưu ý quan trọng:
-          </h6>
-          <div id="notesContent"></div>
+        <!-- KHỐI 1: TỔNG QUAN NỘI DUNG -->
+        <div class="analysis-block mb-3" id="blockOverview">
+          <div class="analysis-block-title text-primary">
+            <i class="fa-solid fa-eye me-1"></i>1. Tổng quan nội dung
+          </div>
+          <div class="small text-dark" id="overviewContent"></div>
         </div>
 
-        <div class="card border-0 bg-light p-3 rounded-3 mt-3">
+        <!-- KHỐI 2: CAO NHẤT / TỐT NHẤT & THẤP NHẤT / KÉM NHẤT (MAX / MIN) -->
+        <div class="analysis-block mb-3" id="blockExtremes" style="display:none;">
+          <div class="analysis-block-title text-dark">
+            <i class="fa-solid fa-ranking-star me-1 text-warning"></i>2. Cao nhất / Tốt nhất & Thấp nhất / Kém nhất
+          </div>
+          <div class="extremes-grid">
+            <div class="extreme-card extreme-max" id="extremeMaxCard">
+              <div class="extreme-label"><i class="fa-solid fa-arrow-trend-up me-1"></i>Cao nhất / Tốt nhất</div>
+              <div class="extreme-target" id="extremeMaxTarget">-</div>
+              <div class="extreme-value" id="extremeMaxValue"></div>
+              <div class="extreme-note" id="extremeMaxNote"></div>
+            </div>
+            <div class="extreme-card extreme-min" id="extremeMinCard">
+              <div class="extreme-label"><i class="fa-solid fa-arrow-trend-down me-1"></i>Thấp nhất / Kém nhất</div>
+              <div class="extreme-target" id="extremeMinTarget">-</div>
+              <div class="extreme-value" id="extremeMinValue"></div>
+              <div class="extreme-note" id="extremeMinNote"></div>
+            </div>
+          </div>
+          <div class="trend-callout mt-2 small" id="trendContent" style="display:none;"></div>
+        </div>
+
+        <!-- KHỐI 3: LÝ GIẢI "TẠI SAO?" + NGỮ CẢNH VĂN BẢN ĐỐI CHIẾU -->
+        <div class="analysis-block mb-3" id="blockWhy">
+          <div class="analysis-block-title text-indigo">
+            <i class="fa-solid fa-circle-question me-1"></i>3. Lý giải "Tại sao?" (Đối chiếu văn bản)
+          </div>
+          <div class="small text-dark mb-2" id="whyContent"></div>
+
+          <div class="context-evidence-box" id="contextEvidenceBox">
+            <div class="fw-bold text-primary small mb-1">
+              <i class="fa-solid fa-quote-left me-1"></i>Ngữ cảnh văn bản đã dùng để đối chiếu:
+            </div>
+            <div id="surroundingContextContent" class="small text-secondary"></div>
+          </div>
+        </div>
+
+        <!-- KHỐI 4: THÔNG TIN HÌNH ẢNH MANG LẠI -->
+        <div class="analysis-block analysis-value-block mb-3" id="blockValueAdded">
+          <div class="analysis-block-title text-success">
+            <i class="fa-solid fa-gem me-1"></i>4. Thông tin hình ảnh mang lại cho văn bản
+          </div>
+          <div class="small text-dark" id="valueAddedContent"></div>
+          <ul class="small text-secondary mt-2 mb-0 ps-3" id="keyDetailsList" style="display:none;"></ul>
+        </div>
+
+        <!-- BẢNG DỮ LIỆU TRÍCH XUẤT (NẾU CÓ) -->
+        <div class="analysis-block mb-3" id="detailTableWrapper" style="display:none;">
+          <div class="analysis-block-title text-dark">
+            <i class="fa-solid fa-table me-1 text-primary"></i>Dữ liệu bảng trích xuất
+          </div>
+          <div id="detailTableContainer" class="table-responsive small"></div>
+        </div>
+
+        <!-- JSON GỐC (BẬT/TẮT CHO BÁO CÁO / BẢO VỆ) -->
+        <div class="raw-json-panel mb-3" id="rawJsonContainer" style="display:none;">
+          <div class="d-flex justify-content-between align-items-center px-3 py-2 border-bottom border-secondary">
+            <span class="small fw-bold text-info"><i class="fa-solid fa-code me-1"></i>JSON Response (Structured VLM Output)</span>
+            <button class="btn btn-xs btn-outline-light" onclick="copyRawJson()" id="btnCopyJson">
+              <i class="fa-regular fa-copy me-1"></i>Copy
+            </button>
+          </div>
+          <pre class="raw-json-pre mb-0" id="rawJsonPre"></pre>
+        </div>
+
+        <!-- HỎI ĐÁP MỞ RỘNG (FOLLOW-UP Q&A) -->
+        <div class="card border-0 bg-light p-3 rounded-3 mt-2">
           <h6 class="fw-bold text-dark small mb-2">
-            <i class="fa-solid fa-comments me-2 text-primary"></i>Hỏi thêm AI về vùng đang chọn:
+            <i class="fa-solid fa-comments me-2 text-primary"></i>Hỏi đáp mở rộng về vùng đang xem:
           </h6>
           <div class="input-group input-group-sm mb-2">
-            <input type="text" class="form-control" id="askInput" placeholder="Nhập câu hỏi về số liệu hoặc quy trình này...">
+            <input type="text" class="form-control" id="askInput" placeholder="Nhập câu hỏi bổ sung (VD: Giải thích thêm số liệu này?)...">
             <button class="btn btn-primary" onclick="askPointQuestion()">
               <i class="fa-solid fa-paper-plane"></i>
             </button>
@@ -183,12 +287,12 @@
       </h5>
       <button class="btn btn-sm btn-close" onclick="hideUploadModal()"></button>
     </div>
-    <p class="text-muted small mb-3">Hỗ trợ tài liệu PDF nhiều trang hoặc ảnh biểu đồ/sơ đồ (.png, .jpg).</p>
+    <p class="text-muted small mb-3">Hỗ trợ tài liệu PDF nhiều trang hoặc ảnh biểu đồ, bản đồ, sơ đồ (.png, .jpg).</p>
 
     <div class="drop-area" onclick="document.getElementById('fileUploadInput').click()">
       <i class="fa-solid fa-file-pdf fa-3x text-primary mb-2"></i>
       <h6 class="fw-bold text-dark mb-1" id="uploadFileNameLabel">Kéo thả tệp vào đây hoặc bấm để duyệt file</h6>
-      <p class="text-muted small mb-0">Hệ thống sẽ dùng VLM phát hiện biểu đồ/sơ đồ và tạo lớp tương tác trong suốt.</p>
+      <p class="text-muted small mb-0">Hệ thống dùng VLM phát hiện biểu đồ/bản đồ/hình ảnh và tự gắn ngữ cảnh văn bản xung quanh.</p>
       <input type="file" id="fileUploadInput" accept=".pdf,.png,.jpg,.jpeg" style="display:none" onchange="onFileChosen(this)">
     </div>
 

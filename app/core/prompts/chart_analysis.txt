@@ -1,0 +1,33 @@
+Hãy phân tích biểu đồ trong tài liệu dưới đây bằng cách kết hợp hình ảnh biểu đồ với ngữ cảnh văn bản đi kèm.
+
+Ngữ cảnh văn bản (Caption & đoạn văn liên quan):
+{surrounding_context}
+
+Câu hỏi / Trọng tâm bổ sung của người dùng (nếu có):
+{user_query}
+
+Hãy trả về kết quả dưới dạng JSON theo đúng schema sau:
+{
+  "visual_category": "chart",
+  "chart_type": "Tên loại biểu đồ (ví dụ: Bar Chart, Line Chart, Pie Chart, Stacked Bar Chart, Area Chart, Scatter Plot, Combo Chart, hoặc loại khác)",
+  "overview": "Tóm tắt ngắn gọn biểu đồ đo lường chỉ tiêu gì, cho đối tượng nào, trong khoảng thời gian/phạm vi nào và đơn vị tính là gì.",
+  "extremes_and_ranking": {
+    "highest_or_best": {
+      "target": "Hạng mục / mốc thời gian / nhóm có giá trị cao nhất hoặc tốt nhất",
+      "value": "Giá trị cụ thể kèm đơn vị",
+      "reason_or_note": "Ghi chú so sánh với các mục khác"
+    },
+    "lowest_or_worst": {
+      "target": "Hạng mục / mốc thời gian / nhóm có giá trị thấp nhất hoặc kém nhất",
+      "value": "Giá trị cụ thể kèm đơn vị",
+      "reason_or_note": "Ghi chú so sánh với các mục khác"
+    }
+  },
+  "trend_and_comparison": "Mô tả xu hướng chính (tăng/giảm/biến động), khoảng cách chênh lệch đáng chú ý hoặc điểm giao cắt/đột biến quan trọng.",
+  "why_explanation": "Giải thích TẠI SAO có kết quả cao nhất/thấp nhất hoặc xu hướng như vậy dựa trên ngữ cảnh văn bản đi kèm (nếu văn bản không nêu rõ, ghi rõ là văn bản không đề cập trực tiếp và phân tích cơ sở quan sát được).",
+  "value_added_to_text": "Thông tin cốt lõi mà biểu đồ này mang lại cho người đọc so với việc chỉ đọc đoạn văn bản.",
+  "data_table_summary": [
+    {"label": "Nhãn/mốc", "series_or_group": "Nhóm/chuỗi (nếu có)", "value": "Giá trị"}
+  ],
+  "user_query_answer": "Trả lời trực tiếp câu hỏi của người dùng nếu có, hoặc để null nếu không có câu hỏi riêng."
+}

@@ -1,0 +1,20 @@
+Hãy phân tích hình ảnh hoặc sơ đồ trong tài liệu dưới đây dựa trên nội dung hình ảnh và ngữ cảnh văn bản xung quanh.
+
+Ngữ cảnh văn bản (Caption & đoạn văn liên quan):
+{surrounding_context}
+
+Câu hỏi / Trọng tâm bổ sung của người dùng (nếu có):
+{user_query}
+
+Hãy trả về kết quả dưới dạng JSON theo đúng schema sau:
+{
+  "visual_category": "image",
+  "depicted_content": "Mô tả rõ ràng hình ảnh hoặc sơ đồ đang thể hiện đối tượng, cấu trúc, trạng thái hoặc quy trình nào.",
+  "key_details": [
+    "Các chi tiết, nhãn chữ, bước xử lý hoặc yếu tố nổi bật quan sát được trên hình"
+  ],
+  "information_conveyed": "Thông tin cốt lõi mà hình ảnh mang lại cho người đọc.",
+  "role_in_document": "Hình ảnh này minh họa, làm rõ hoặc bổ sung thông tin gì cho đoạn văn bản đi kèm (đặc biệt là những ý mà chữ viết khó mô tả trực quan).",
+  "why_or_context_note": "Liên hệ giải thích từ ngữ cảnh văn bản (nếu văn bản không nêu rõ, ghi rõ là văn bản không đề cập trực tiếp).",
+  "user_query_answer": "Trả lời trực tiếp câu hỏi của người dùng nếu có, hoặc để null nếu không có câu hỏi riêng."
+}
