@@ -1,0 +1,288 @@
+body {
+  background-color: #F1F5F9;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  height: 100vh;
+}
+
+.top-nav {
+  height: 56px;
+  background: linear-gradient(90deg, #0F172A 0%, #1E293B 100%);
+  color: white;
+  padding: 0 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 2px solid #334155;
+  z-index: 1000;
+}
+
+.brand-title {
+  font-size: 1.1rem;
+  font-weight: 700;
+  letter-spacing: -0.3px;
+}
+
+.brand-subtitle {
+  font-size: 0.78rem;
+  color: #94A3B8;
+}
+
+.app-main {
+  display: flex;
+  height: calc(100vh - 56px);
+  width: 100vw;
+  overflow: hidden;
+}
+
+/* LEFT PANE (62%): FULL A4 CONTINUOUS VIEWER */
+.doc-viewer-pane {
+  flex: 0 0 62%;
+  max-width: 62%;
+  height: 100%;
+  background-color: #CBD5E1;
+  display: flex;
+  flex-direction: column;
+  border-right: 2px solid #94A3B8;
+  position: relative;
+}
+
+.doc-toolbar {
+  height: 48px;
+  background: #FFFFFF;
+  border-bottom: 1px solid #CBD5E1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  z-index: 10;
+}
+
+.doc-scroll-area {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: auto;
+  padding: 30px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 30px;
+  scroll-behavior: smooth;
+}
+
+/* PAGE CARD: FULL PORTRAIT HEIGHT, NEVER CLIPPED */
+.page-card {
+  position: relative;
+  background: white;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.22);
+  border-radius: 6px;
+  overflow: visible;
+  flex-shrink: 0;
+  min-height: fit-content;
+  transition: width 0.15s ease-out;
+  margin-bottom: 24px;
+}
+
+.page-header-tag {
+  position: absolute;
+  top: 12px;
+  left: 14px;
+  background: rgba(15, 23, 42, 0.88);
+  color: white;
+  font-size: 0.75rem;
+  padding: 4px 12px;
+  border-radius: 12px;
+  font-weight: 600;
+  z-index: 25;
+  backdrop-filter: blur(4px);
+}
+
+.page-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+  border-radius: 4px;
+}
+
+/* TRANSPARENT CLICKABLE BOXES (ZERO TEXT OVERLAY ON ORIGINAL CONTENT) */
+.step-box {
+  position: absolute;
+  border: 2px solid rgba(37, 99, 235, 0.55);
+  background: transparent;
+  border-radius: 8px;
+  cursor: pointer;
+  z-index: 15;
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.step-box:hover {
+  border-color: #2563EB;
+  border-width: 2.5px;
+  background: rgba(37, 99, 235, 0.08);
+  box-shadow: 0 0 14px rgba(37, 99, 235, 0.45);
+  transform: scale(1.01);
+  z-index: 25;
+}
+
+.step-box.active {
+  border-color: #EF4444 !important;
+  border-width: 3px !important;
+  background: rgba(239, 68, 68, 0.1) !important;
+  box-shadow: 0 0 18px rgba(239, 68, 68, 0.55) !important;
+  z-index: 30;
+}
+
+/* FREEFORM POINT-CLICK REGIONS (MAPS, PHOTOS, SEALS) */
+.freeform-box {
+  position: absolute;
+  border: 2px dashed rgba(5, 150, 105, 0.55);
+  background: transparent;
+  border-radius: 8px;
+  cursor: crosshair;
+  z-index: 12;
+  transition: all 0.2s;
+}
+
+.freeform-box:hover {
+  border-color: #059669;
+  border-width: 2.5px;
+  background: rgba(5, 150, 105, 0.08);
+  box-shadow: 0 0 14px rgba(5, 150, 105, 0.45);
+}
+
+/* RADAR PIN ON FREEFORM CLICK */
+.click-pin {
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  background: #EF4444;
+  border: 3px solid white;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.9);
+  z-index: 40;
+  pointer-events: none;
+  animation: pulseRadar 1.5s infinite;
+}
+
+@keyframes pulseRadar {
+  0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+  70% { box-shadow: 0 0 0 18px rgba(239, 68, 68, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+}
+
+/* RIGHT PANE (38%): DYNAMIC CONTEXT KNOWLEDGE PANEL */
+.doc-context-pane {
+  flex: 0 0 38%;
+  max-width: 38%;
+  height: 100%;
+  background-color: #FFFFFF;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.context-header {
+  padding: 14px 20px;
+  background: #F8FAFC;
+  border-bottom: 1px solid #E2E8F0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.context-body {
+  padding: 20px;
+  flex: 1;
+}
+
+.inspection-card {
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-radius: 12px;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+
+.local-crop-thumb {
+  max-height: 120px;
+  border-radius: 8px;
+  border: 1px solid #CBD5E1;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
+}
+
+.citation-box {
+  background: #EFF6FF;
+  border-left: 4px solid #2563EB;
+  padding: 12px 14px;
+  border-radius: 0 8px 8px 0;
+  margin-top: 14px;
+  font-size: 0.88rem;
+}
+
+.notes-box {
+  background: #FEF3C7;
+  border-left: 4px solid #F59E0B;
+  padding: 12px 14px;
+  border-radius: 0 8px 8px 0;
+  margin-top: 14px;
+  font-size: 0.88rem;
+}
+
+/* UPLOAD MODAL */
+.upload-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: rgba(15, 23, 42, 0.85);
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  backdrop-filter: blur(5px);
+}
+
+.upload-box {
+  background: white;
+  border-radius: 16px;
+  padding: 32px;
+  max-width: 580px;
+  width: 90%;
+  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.3);
+  text-align: center;
+}
+
+.drop-area {
+  border: 2px dashed #2563EB;
+  background: #F8FAFC;
+  border-radius: 12px;
+  padding: 30px 20px;
+  cursor: pointer;
+  margin: 16px 0;
+  transition: all 0.2s;
+}
+
+.drop-area:hover {
+  background: #EFF6FF;
+  border-color: #1D4ED8;
+}
+
+.loading-spinner {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: rgba(255, 255, 255, 0.85);
+  z-index: 50;
+  backdrop-filter: blur(2px);
+}

@@ -1,0 +1,32 @@
+Analyze this document page (Page {page_num}) for visual components: statistical charts, process diagrams, organizational charts, maps, photos, and official seals.
+
+STRICT RULES:
+1. Plain body text, headings, legal decrees, and numbered bullet lists in text paragraphs (e.g., "1. Mở ứng dụng...", "2. Chọn mục...") are NORMAL TEXT, NOT DIAGRAMS.
+   - NEVER create boxes for regular text paragraphs or text lists.
+   - If this page is pure text with no graphical charts/diagrams/maps/seals, return [].
+2. For statistical charts (bar_chart, line_chart, pie_chart, combo_chart, area_chart, scatter_plot, radar_chart):
+   - Set "type": "box"
+   - Set "label" to the exact chart type (e.g. "bar_chart", "line_chart", "pie_chart", "combo_chart").
+   - Set "chart_type" to the taxonomy category.
+   - Enclose the full chart region (or distinct sub-panels if multi-panel).
+3. For process flowcharts, procedure schemas, and org charts:
+   - Detect each INDIVIDUAL step/card/node as a distinct clickable box.
+   - The box_2d MUST enclose the ENTIRE step component (both the illustration/icon above AND its text label below).
+   - Set "type": "box", "label": "diagram_step" (or "org_chart"), "chart_type": "flowchart".
+4. For maps, illustrative photos, logos, or official seals:
+   - Set "type": "freeform", "label": "map" | "image" | "seal", "chart_type": "map" | "image".
+
+Return ONLY a valid JSON array:
+[
+  {{
+    "id": "elem_{page_num}_1",
+    "type": "box" | "freeform",
+    "label": "bar_chart" | "line_chart" | "pie_chart" | "combo_chart" | "area_chart" | "scatter_plot" | "radar_chart" | "diagram_step" | "org_chart" | "map" | "image" | "seal",
+    "chart_type": "bar" | "line" | "pie" | "combo" | "area" | "scatter" | "radar" | "flowchart" | "org_chart" | "map" | "image",
+    "title": "Tên ngắn gọn bằng tiếng Việt",
+    "box_2d": [ymin, xmin, ymax, xmax],
+    "description": "Mô tả ngắn gọn thành phần trực quan"
+  }}
+]
+Coordinates [ymin, xmin, ymax, xmax] must be normalized integers from 0 to 1000.
+Do NOT wrap output in markdown code fences. Return ONLY valid JSON.
