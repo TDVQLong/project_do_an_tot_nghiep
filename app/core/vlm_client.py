@@ -1,22 +1,33 @@
-"""Unified Vision-Language Model (VLM) client via OpenRouter API.
+"""Unified Vision-Language Model (VLM) client with strict separation of model roles:
 
-Supports:
-- Multimodal analysis targeted at 3 visual categories: 'chart', 'map', 'image'
-- System prompt + category-specific user prompts with surrounding_context & user_query
-- Safe JSON extraction with markdown fence & raw-text fallback
-- Full backward compatibility with existing call_vlm_chat / call_vlm_json callers
+1. Primary System Role (`role="primary"`):
+   - Targets lightweight 1B-3B VLMs (default: `PRIMARY_VLM_MODEL=Qwen/Qwen2.5-VL-3B-Instruct`)
+   - Supports optional fine-tuned LoRA adapter (`PRIMARY_VLM_LORA_ADAPTER`)
+   - Uses `PRIMARY_VLM_API_URL` (e.g., local vLLM / SGLang / Ollama OpenAI-compatible server)
+
+2. Benchmark Reference Role (`role="benchmark"`):
+   - Used strictly for evaluation in `experiments/benchmark_vlms.py`
+   - Uses `BENCHMARK_GEMINI_MODEL` (e.g., `gemini-2.5-flash`) via `BENCHMARK_API_URL`
+   - Never used as the default model for the main production/demo application
 """
 
 import json
 import re
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from app.config import (
+    BENCHMARK_API_KEY,
+    BENCHMARK_API_URL,
+    BENCHMARK_GEMINI_MODEL,
     DEFAULT_VLM_MODEL,
     OPENROUTER_API_KEY,
     OPENROUTER_API_URL,
+    PRIMARY_VLM_API_KEY,
+    PRIMARY_VLM_API_URL,
+    PRIMARY_VLM_LORA_ADAPTER,
+    PRIMARY_VLM_MODEL,
     PROMPTS_DIR,
 )
 from app.schemas.models import (
@@ -27,6 +38,8 @@ from app.schemas.models import (
     normalize_visual_category,
 )
 
+ModelRole = Literal["primary", "benchmark"]
+
 SYSTEM_PROMPT_PATH: Path = PROMPTS_DIR / "system_analyst.txt"
 CATEGORY_PROMPT_PATHS: Dict[VisualCategory, Path] = {
     "chart": PROMPTS_DIR / "chart_analysis.txt",
@@ -35,6 +48,13 @@ CATEGORY_PROMPT_PATHS: Dict[VisualCategory, Path] = {
 }
 
 _CODE_BLOCK_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```", re.IGNORECASE)
+_TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
+_LOCAL_HOST_HINTS = ("127.0.0.1", "localhost", "0.0.0.0", "::1")
+
+
+def _is_local_endpoint(url: str) -> bool:
+    lowered = (url or "").strip().lower()
+    return any(host in lowered for host in _LOCAL_HOST_HINTS)
 
 
 def strip_json_fences(raw_text: str) -> str:
@@ -49,8 +69,24 @@ def strip_json_fences(raw_text: str) -> str:
     return cleaned.strip()
 
 
+def _try_json_loads(candidate: str) -> Tuple[bool, Any]:
+    """Attempt standard json.loads, then retry after cleaning trailing commas."""
+    if not candidate:
+        return False, None
+    try:
+        return True, json.loads(candidate)
+    except json.JSONDecodeError:
+        cleaned = _TRAILING_COMMA_RE.sub(r"\1", candidate)
+        if cleaned != candidate:
+            try:
+                return True, json.loads(cleaned)
+            except json.JSONDecodeError:
+                return False, None
+        return False, None
+
+
 def safe_parse_json(raw_text: str, allow_fallback: bool = True) -> Any:
-    """Safely parse JSON from LLM output even when wrapped in prose or ```json blocks."""
+    """Safely parse JSON from LLM output even with extra prose, unclosed fences, or trailing commas."""
     text = (raw_text or "").strip()
     if not text:
         if allow_fallback:
@@ -58,45 +94,126 @@ def safe_parse_json(raw_text: str, allow_fallback: bool = True) -> Any:
         raise json.JSONDecodeError("Empty LLM response", "", 0)
 
     # 1. Direct parse after stripping outer fences
-    candidate = strip_json_fences(text)
-    try:
-        return json.loads(candidate)
-    except json.JSONDecodeError:
-        pass
+    ok, parsed = _try_json_loads(strip_json_fences(text))
+    if ok:
+        return parsed
 
     # 2. Extract fenced ```json ... ``` blocks embedded inside surrounding prose
     for match in _CODE_BLOCK_RE.finditer(text):
-        block = match.group(1).strip()
-        if not block:
-            continue
-        try:
-            return json.loads(block)
-        except json.JSONDecodeError:
-            continue
+        ok, parsed = _try_json_loads(match.group(1).strip())
+        if ok:
+            return parsed
 
-    # 3. Scan for the first valid JSON object or array using raw_decode
+    # 3. Scan for the first valid JSON object or array using raw_decode (with trailing-comma repair)
     decoder = json.JSONDecoder()
-    for idx, ch in enumerate(text):
-        if ch in ("{", "["):
-            try:
-                parsed, _ = decoder.raw_decode(text[idx:])
-                return parsed
-            except json.JSONDecodeError:
-                continue
+    repaired_text = _TRAILING_COMMA_RE.sub(r"\1", text)
+    for source_text in (text, repaired_text):
+        for idx, ch in enumerate(source_text):
+            if ch in ("{", "["):
+                try:
+                    parsed, _ = decoder.raw_decode(source_text[idx:])
+                    return parsed
+                except json.JSONDecodeError:
+                    continue
+
+    # 4. Last-resort slice between first '{' and last '}' (handles extra trailing text / unclosed fence)
+    first_brace = repaired_text.find("{")
+    last_brace = repaired_text.rfind("}")
+    if first_brace != -1 and last_brace > first_brace:
+        ok, parsed = _try_json_loads(repaired_text[first_brace : last_brace + 1])
+        if ok:
+            return parsed
 
     if allow_fallback:
         return {"parse_error": True, "raw_text": text}
     raise json.JSONDecodeError("Unable to extract valid JSON from VLM output", text, 0)
 
 
-def resolve_api_key(api_key: Optional[str] = None) -> str:
-    """Resolve API key from request override or .env configuration."""
-    key = (api_key or "").strip() or OPENROUTER_API_KEY
+def resolve_api_key(
+    api_key: Optional[str] = None,
+    role: ModelRole = "primary",
+    api_url: Optional[str] = None,
+) -> str:
+    """Resolve API key according to model role and target endpoint (local vs cloud)."""
+    target_url = (api_url or (PRIMARY_VLM_API_URL if role == "primary" else BENCHMARK_API_URL)).strip()
+    explicit = (api_key or "").strip()
+
+    if role == "benchmark":
+        key = explicit or BENCHMARK_API_KEY or OPENROUTER_API_KEY
+        if not key or key == "your_openrouter_api_key_here":
+            raise ValueError(
+                "Thiếu BENCHMARK_API_KEY / OPENROUTER_API_KEY cho mô hình đối chứng benchmark. "
+                "Vui lòng cấu hình trong file .env."
+            )
+        return key
+
+    # Primary role: allow keyless access for local 1B-3B OpenAI-compatible servers (vLLM/Ollama)
+    key = explicit or PRIMARY_VLM_API_KEY or OPENROUTER_API_KEY
+    if _is_local_endpoint(target_url):
+        if not key or key == "your_openrouter_api_key_here":
+            return "local-no-key"
+        return key
+
     if not key or key == "your_openrouter_api_key_here":
         raise ValueError(
-            "Thiếu OPENROUTER_API_KEY. Vui lòng cấu hình trong file .env (xem .env.example)."
+            "Thiếu PRIMARY_VLM_API_KEY / OPENROUTER_API_KEY cho endpoint đám mây của mô hình chính. "
+            "Vui lòng cấu hình trong file .env (xem .env.example)."
         )
     return key
+
+
+def get_primary_vlm_config(
+    model_name: Optional[str] = None,
+    api_key: Optional[str] = None,
+    lora_adapter: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Resolve runtime configuration for the primary 1B-3B system VLM (+ optional LoRA adapter)."""
+    resolved_model = (model_name or "").strip() or PRIMARY_VLM_MODEL or DEFAULT_VLM_MODEL
+    if not resolved_model:
+        raise ValueError("Thiếu PRIMARY_VLM_MODEL trong cấu hình hệ thống.")
+
+    resolved_adapter = (lora_adapter if lora_adapter is not None else PRIMARY_VLM_LORA_ADAPTER).strip()
+    resolved_url = PRIMARY_VLM_API_URL
+    resolved_key = resolve_api_key(api_key=api_key, role="primary", api_url=resolved_url)
+
+    # When a fine-tuned LoRA adapter path/name is configured on a local OpenAI-compatible server
+    # (e.g. vLLM --enable-lora --lora-modules my_adapter=/path/to/lora), expose adapter metadata cleanly.
+    effective_model = resolved_model
+    if resolved_adapter and not model_name:
+        adapter_path = Path(resolved_adapter)
+        # If user points to an existing local LoRA directory or explicit adapter module name
+        effective_model = resolved_adapter if not adapter_path.is_absolute() else adapter_path.name
+
+    return {
+        "role": "primary",
+        "base_model": resolved_model,
+        "effective_model": effective_model,
+        "lora_adapter": resolved_adapter or None,
+        "api_url": resolved_url,
+        "api_key": resolved_key,
+    }
+
+
+def get_benchmark_vlm_config(
+    model_name: Optional[str] = None,
+    api_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Resolve runtime configuration strictly for external benchmark reference models."""
+    resolved_model = (model_name or "").strip() or BENCHMARK_GEMINI_MODEL
+    if not resolved_model:
+        raise ValueError("Thiếu BENCHMARK_GEMINI_MODEL cho benchmark đối chứng.")
+
+    resolved_url = BENCHMARK_API_URL or OPENROUTER_API_URL
+    resolved_key = resolve_api_key(api_key=api_key, role="benchmark", api_url=resolved_url)
+
+    return {
+        "role": "benchmark",
+        "base_model": resolved_model,
+        "effective_model": resolved_model,
+        "lora_adapter": None,
+        "api_url": resolved_url,
+        "api_key": resolved_key,
+    }
 
 
 def load_system_prompt() -> str:
@@ -180,14 +297,31 @@ def normalize_visual_analysis(
             extremes=None,
             why_explanation="Không thể phân tích cú pháp JSON chuẩn từ phản hồi mô hình; xem nội dung gốc trong raw_or_structured.",
             value_added="",
+            key_details=[],
             user_query_answer=None,
             raw_or_structured={"parse_error": True, "raw_text": fallback_text},
         )
+
+    chart_type = raw_payload.get("chart_type")
+    chart_type = str(chart_type).strip() or None if chart_type is not None else None
+
+    map_type = raw_payload.get("map_type")
+    map_type = str(map_type).strip() or None if map_type is not None else None
+
+    legend_and_scale = raw_payload.get("legend_and_scale")
+    legend_and_scale = str(legend_and_scale).strip() or None if legend_and_scale is not None else None
 
     overview = str(
         raw_payload.get("overview")
         or raw_payload.get("depicted_content")
         or raw_payload.get("summary")
+        or ""
+    ).strip()
+
+    trend_or_distribution = str(
+        raw_payload.get("trend_or_distribution")
+        or raw_payload.get("trend_and_comparison")
+        or raw_payload.get("spatial_distribution")
         or ""
     ).strip()
 
@@ -205,6 +339,13 @@ def normalize_visual_analysis(
         or ""
     ).strip()
 
+    raw_details = raw_payload.get("key_details")
+    key_details: List[str] = []
+    if isinstance(raw_details, list):
+        key_details = [str(item).strip() for item in raw_details if str(item).strip()]
+    elif isinstance(raw_details, str) and raw_details.strip():
+        key_details = [raw_details.strip()]
+
     user_query_answer = raw_payload.get("user_query_answer")
     if user_query_answer is not None:
         user_query_answer = str(user_query_answer).strip() or None
@@ -213,8 +354,10 @@ def normalize_visual_analysis(
     for extra_key in (
         "chart_type",
         "map_type",
+        "legend_and_scale",
         "trend_and_comparison",
         "spatial_distribution",
+        "trend_or_distribution",
         "data_table_summary",
         "regions_summary",
         "depicted_content",
@@ -230,13 +373,45 @@ def normalize_visual_analysis(
 
     return VisualAnalysisResult(
         visual_category=visual_category,
+        chart_type=chart_type,
+        map_type=map_type,
+        legend_and_scale=legend_and_scale,
         overview=overview,
         extremes=_coerce_extremes(raw_payload),
+        trend_or_distribution=trend_or_distribution,
         why_explanation=why_explanation,
         value_added=value_added,
+        key_details=key_details,
         user_query_answer=user_query_answer,
         raw_or_structured=structured_extra,
     )
+
+
+def _post_openai_compatible_chat(
+    messages: List[Dict[str, Any]],
+    runtime_cfg: Dict[str, Any],
+    temperature: float = 0.1,
+    timeout: int = 90,
+) -> str:
+    payload: Dict[str, Any] = {
+        "model": runtime_cfg["effective_model"],
+        "messages": messages,
+        "temperature": temperature,
+    }
+    headers: Dict[str, str] = {"Content-Type": "application/json"}
+    api_key = runtime_cfg.get("api_key", "")
+    if api_key and api_key != "local-no-key":
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    req = urllib.request.Request(
+        runtime_cfg["api_url"],
+        data=json.dumps(payload).encode("utf-8"),
+        headers=headers,
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+
+    return (data["choices"][0]["message"].get("content") or "").strip()
 
 
 def call_vlm_chat(
@@ -245,30 +420,39 @@ def call_vlm_chat(
     api_key: Optional[str] = None,
     temperature: float = 0.1,
     timeout: int = 90,
+    role: ModelRole = "primary",
+    lora_adapter: Optional[str] = None,
 ) -> str:
-    """Call OpenRouter Chat Completions API and return message content string."""
-    resolved_key = resolve_api_key(api_key)
-    resolved_model = (model_name or "").strip() or DEFAULT_VLM_MODEL
-
-    payload = {
-        "model": resolved_model,
-        "messages": messages,
-        "temperature": temperature,
-    }
-    headers = {
-        "Authorization": f"Bearer {resolved_key}",
-        "Content-Type": "application/json",
-    }
-
-    req = urllib.request.Request(
-        OPENROUTER_API_URL,
-        data=json.dumps(payload).encode("utf-8"),
-        headers=headers,
+    """Call the configured VLM endpoint (defaults strictly to primary 1B-3B system model)."""
+    runtime_cfg = (
+        get_benchmark_vlm_config(model_name=model_name, api_key=api_key)
+        if role == "benchmark"
+        else get_primary_vlm_config(model_name=model_name, api_key=api_key, lora_adapter=lora_adapter)
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+    return _post_openai_compatible_chat(
+        messages=messages,
+        runtime_cfg=runtime_cfg,
+        temperature=temperature,
+        timeout=timeout,
+    )
 
-    return (data["choices"][0]["message"].get("content") or "").strip()
+
+def call_benchmark_vlm_chat(
+    messages: List[Dict[str, Any]],
+    model_name: Optional[str] = None,
+    api_key: Optional[str] = None,
+    temperature: float = 0.1,
+    timeout: int = 90,
+) -> str:
+    """Dedicated chat helper for the external benchmark reference model (BENCHMARK_GEMINI_MODEL)."""
+    return call_vlm_chat(
+        messages=messages,
+        model_name=model_name,
+        api_key=api_key,
+        temperature=temperature,
+        timeout=timeout,
+        role="benchmark",
+    )
 
 
 def call_vlm_json(
@@ -279,6 +463,8 @@ def call_vlm_json(
     temperature: float = 0.1,
     system_prompt: Optional[str] = None,
     allow_fallback: bool = False,
+    role: ModelRole = "primary",
+    lora_adapter: Optional[str] = None,
 ) -> Any:
     """Send multimodal prompt with base64 images and parse JSON response safely."""
     content_blocks: List[Dict[str, Any]] = [{"type": "text", "text": prompt}]
@@ -301,6 +487,8 @@ def call_vlm_json(
         model_name=model_name,
         api_key=api_key,
         temperature=temperature,
+        role=role,
+        lora_adapter=lora_adapter,
     )
     return safe_parse_json(raw_text, allow_fallback=allow_fallback)
 
@@ -313,6 +501,8 @@ def analyze_visual_element(
     model_name: Optional[str] = None,
     api_key: Optional[str] = None,
     temperature: float = 0.1,
+    role: ModelRole = "primary",
+    lora_adapter: Optional[str] = None,
 ) -> VisualAnalysisResult:
     """Analyze a chart, map, or image with surrounding document context via multimodal VLM."""
     category, user_prompt = build_visual_analysis_prompt(
@@ -339,6 +529,30 @@ def analyze_visual_element(
         model_name=model_name,
         api_key=api_key,
         temperature=temperature,
+        role=role,
+        lora_adapter=lora_adapter,
     )
     parsed = safe_parse_json(raw_text, allow_fallback=True)
     return normalize_visual_analysis(parsed, visual_category=category, raw_text=raw_text)
+
+
+def analyze_visual_element_benchmark(
+    image_b64: str,
+    visual_category: str = "image",
+    surrounding_context: str = "",
+    user_query: Optional[str] = None,
+    model_name: Optional[str] = None,
+    api_key: Optional[str] = None,
+    temperature: float = 0.1,
+) -> VisualAnalysisResult:
+    """Dedicated analysis entry point for the external benchmark reference model (Gemini Flash)."""
+    return analyze_visual_element(
+        image_b64=image_b64,
+        visual_category=visual_category,
+        surrounding_context=surrounding_context,
+        user_query=user_query,
+        model_name=model_name or BENCHMARK_GEMINI_MODEL,
+        api_key=api_key,
+        temperature=temperature,
+        role="benchmark",
+    )

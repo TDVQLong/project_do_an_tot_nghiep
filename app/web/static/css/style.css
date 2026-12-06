@@ -185,6 +185,17 @@ body {
   box-shadow: 0 0 16px rgba(249, 115, 22, 0.45);
 }
 
+/* HIGHLIGHT LINKED CONTEXT PARAGRAPH ON DOCUMENT PAGE WHEN HOVERED */
+.context-highlight-box {
+  position: absolute;
+  border: 2px solid #F59E0B;
+  background: rgba(250, 204, 21, 0.24);
+  border-radius: 5px;
+  z-index: 32;
+  pointer-events: none;
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.45);
+}
+
 /* RADAR PIN ON FREEFORM CLICK */
 .click-pin {
   position: absolute;
@@ -352,6 +363,13 @@ body {
   color: #334155;
 }
 
+.legend-scale-box {
+  background: #F8FAFC;
+  border: 1px dashed #CBD5E1;
+  border-radius: 6px;
+  padding: 6px 10px;
+}
+
 /* SURROUNDING CONTEXT EVIDENCE BOX */
 .context-evidence-box {
   background: #F8FAFC;
@@ -362,13 +380,22 @@ body {
 
 .context-quote-item {
   border-bottom: 1px dashed #CBD5E1;
-  padding-bottom: 6px;
-  margin-bottom: 6px;
+  padding: 5px 6px;
+  margin-bottom: 4px;
+  border-radius: 6px;
+  transition: background-color 0.15s ease;
+}
+
+.context-quote-item[data-has-box="true"] {
+  cursor: pointer;
+}
+
+.context-quote-item[data-has-box="true"]:hover {
+  background-color: #FEF3C7;
 }
 
 .context-quote-item:last-child {
   border-bottom: none;
-  padding-bottom: 0;
   margin-bottom: 0;
 }
 

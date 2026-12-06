@@ -1,10 +1,12 @@
-"""Standard evaluation metrics for Visual Grounding, Chart/Map Extraction & Explanation Quality.
+"""Evaluation metrics for Visual Grounding, Max/Min Extraction & Context-Grounded Explanations.
 
 Supports:
 - Bounding box grounding metrics: IoU, Detection Precision/Recall/F1
 - Numerical & extreme extraction metrics: Relaxed Accuracy (RA@5%), Max/Min target & value accuracy
-- Explanation & context grounding metrics: Token F1, ROUGE-L (pure Python LCS), Criteria Checklist
-- Optional LLM-as-a-Judge rubric scoring (1..5 scale)
+- Explanation ("why") & value-added quality:
+  * Primary (optional): Gemini Flash LLM-as-a-Judge (1..5 rubric)
+  * Automatic fallback: Rule + Keyword coverage + Token-F1 + ROUGE-L overlap
+- Latency aggregation in milliseconds (`latency_ms`, `avg_latency_ms`)
 """
 
 import re
@@ -12,11 +14,26 @@ import unicodedata
 from collections import Counter, defaultdict
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from app.config import BENCHMARK_GEMINI_MODEL
 from app.core.vlm_client import call_vlm_json
 from app.schemas.models import normalize_visual_category
 
 _NUM_RE = re.compile(r"[-+]?\d+(?:[.,]\d+)?")
 _WORD_RE = re.compile(r"\w+", re.UNICODE)
+
+_VI_STOPWORDS = {
+    "va", "cua", "cac", "cho", "la", "trong", "tren", "duoi", "voi", "tu", "den",
+    "tai", "theo", "nay", "do", "khi", "nhu", "duoc", "co", "khong", "mot", "nhung",
+    "de", "ve", "sau", "truoc", "nhieu", "it", "hon", "nhat", "rat", "cung", "da",
+    "dang", "se", "thi", "ma", "bi", "ra", "vao", "len", "xuong", "the", "of", "and",
+    "in", "to", "for", "is", "are", "with", "on", "by", "as", "an", "a",
+}
+
+_CAUSAL_SIGNAL_RE = re.compile(
+    r"\b(do|nho|boi vi|vi|nguyen nhan|ly do|dan den|tac dong|trien khai|ap dung|"
+    r"tang|giam|chinh sach|van ban khong de cap truc tiep|khong neu ro)\b",
+    re.IGNORECASE,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -108,7 +125,7 @@ def relaxed_accuracy(
 
 
 # ---------------------------------------------------------------------------
-# 2. Text Normalization, Extremes (Max/Min) & Similarity Metrics
+# 2. Text Normalization, Extremes (Max/Min), Keywords & Overlap Metrics
 # ---------------------------------------------------------------------------
 
 
@@ -122,8 +139,8 @@ def _normalize_text(text: Optional[str], strip_accents: bool = False) -> str:
     return " ".join(_WORD_RE.findall(raw))
 
 
-def _tokenize(text: Optional[str]) -> List[str]:
-    norm = _normalize_text(text, strip_accents=False)
+def _tokenize(text: Optional[str], strip_accents: bool = False) -> List[str]:
+    norm = _normalize_text(text, strip_accents=strip_accents)
     return norm.split() if norm else []
 
 
@@ -138,7 +155,6 @@ def extract_numeric_value(text: Optional[str]) -> Optional[float]:
     if not match:
         return None
     num_str = match.group(0)
-    # Handle thousands separators vs decimal separators
     if "," in num_str and "." not in num_str:
         parts = num_str.split(",")
         if len(parts) == 2 and len(parts[1]) == 3 and len(parts[0].lstrip("+-")) <= 3:
@@ -188,8 +204,8 @@ def target_text_match(pred_target: Optional[str], gt_target: Optional[str]) -> b
 
 def compute_token_f1(pred_text: Optional[str], ref_text: Optional[str]) -> float:
     """Compute unigram Token F1 score between prediction and reference text."""
-    pred_tokens = _tokenize(pred_text)
-    ref_tokens = _tokenize(ref_text)
+    pred_tokens = _tokenize(pred_text, strip_accents=True)
+    ref_tokens = _tokenize(ref_text, strip_accents=True)
     if not pred_tokens and not ref_tokens:
         return 1.0
     if not pred_tokens or not ref_tokens:
@@ -206,8 +222,8 @@ def compute_token_f1(pred_text: Optional[str], ref_text: Optional[str]) -> float
 
 def compute_rouge_l(pred_text: Optional[str], ref_text: Optional[str]) -> float:
     """Compute ROUGE-L F1 score using dynamic-programming LCS (no external dependencies)."""
-    pred_tokens = _tokenize(pred_text)
-    ref_tokens = _tokenize(ref_text)
+    pred_tokens = _tokenize(pred_text, strip_accents=True)
+    ref_tokens = _tokenize(ref_text, strip_accents=True)
     if not pred_tokens and not ref_tokens:
         return 1.0
     if not pred_tokens or not ref_tokens:
@@ -233,8 +249,69 @@ def compute_rouge_l(pred_text: Optional[str], ref_text: Optional[str]) -> float:
     return round(2 * precision * recall / (precision + recall), 4)
 
 
+def compute_keyword_coverage(
+    pred_text: Optional[str],
+    keywords: Optional[Sequence[str]] = None,
+    reference_text: Optional[str] = None,
+) -> Optional[float]:
+    """Measure fraction of expected key terms found in predicted explanation (accent-insensitive)."""
+    pred_norm = _normalize_text(pred_text, strip_accents=True)
+    if keywords:
+        kw_list = [_normalize_text(kw, strip_accents=True) for kw in keywords if str(kw).strip()]
+    elif reference_text:
+        tokens = [
+            tok for tok in _tokenize(reference_text, strip_accents=True)
+            if len(tok) >= 3 and tok not in _VI_STOPWORDS
+        ]
+        # Deduplicate preserving order
+        kw_list = list(dict.fromkeys(tokens))
+    else:
+        return None
+
+    if not kw_list:
+        return None
+    if not pred_norm:
+        return 0.0
+
+    hits = sum(1 for kw in kw_list if kw in pred_norm)
+    return round(hits / len(kw_list), 4)
+
+
+def compute_rule_explanation_score(
+    pred_text: Optional[str],
+    reference_text: Optional[str] = None,
+    keywords: Optional[Sequence[str]] = None,
+    check_causal_signal: bool = True,
+) -> float:
+    """Rule + keyword + overlap fallback score in [0.0, 1.0] for 'why' or 'value_added' quality."""
+    cleaned = str(pred_text or "").strip()
+    if len(cleaned) < 10:
+        return 0.0
+
+    pred_ascii = _normalize_text(cleaned, strip_accents=True)
+    # Rule baseline: non-empty informative text (+ causal/grounding signal if requested)
+    rule_score = 0.5
+    if len(cleaned) >= 25:
+        rule_score += 0.25
+    if not check_causal_signal or bool(_CAUSAL_SIGNAL_RE.search(pred_ascii)):
+        rule_score += 0.25
+
+    kw_cov = compute_keyword_coverage(cleaned, keywords=keywords, reference_text=reference_text)
+    if reference_text:
+        rl = compute_rouge_l(cleaned, reference_text)
+        tf1 = compute_token_f1(cleaned, reference_text)
+        overlap = 0.5 * rl + 0.5 * tf1
+        if kw_cov is not None:
+            return round(0.45 * overlap + 0.35 * kw_cov + 0.20 * rule_score, 4)
+        return round(0.75 * overlap + 0.25 * rule_score, 4)
+
+    if kw_cov is not None:
+        return round(0.65 * kw_cov + 0.35 * rule_score, 4)
+    return round(rule_score, 4)
+
+
 # ---------------------------------------------------------------------------
-# 3. Multimodal Extremes, Criteria Checklist & Optional LLM-as-a-Judge
+# 3. Multimodal Extremes, Criteria Checklist & Gemini Flash LLM-as-a-Judge
 # ---------------------------------------------------------------------------
 
 
@@ -322,13 +399,13 @@ def evaluate_with_llm_judge(
     analysis_dict: Dict[str, Any],
     gt_dict: Dict[str, Any],
     surrounding_context: str,
-    judge_model: str,
+    judge_model: str = BENCHMARK_GEMINI_MODEL,
     api_key: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Optional LLM-as-a-Judge scoring (1..5) for factual accuracy, why grounding & value added."""
+    """Gemini Flash LLM-as-a-Judge scoring (1..5) for factual accuracy, why grounding & value added."""
     prompt = (
         "Bạn là giám khảo chấm điểm chất lượng phân tích tài liệu đa phương thức.\n"
-        "Hãy so sánh KẾT QUẢ MÔ HÌNH với GROUND TRUTH và NGỮ CẢNH VĂN BẢN, chấm theo thang 1-5.\n\n"
+        "Hãy so sánh KẾT QUẢ MÔ HÌNH với GROUND TRUTH và NGỮ CẢNH VĂN BẢN, chấm theo thang 1 đến 5.\n\n"
         f"NGỮ CẢNH VĂN BẢN:\n{surrounding_context or '(Không cung cấp ngữ cảnh)'}\n\n"
         f"GROUND TRUTH:\n{gt_dict}\n\n"
         f"KẾT QUẢ MÔ HÌNH:\n{analysis_dict}\n\n"
@@ -344,11 +421,12 @@ def evaluate_with_llm_judge(
             api_key=api_key,
             temperature=0.0,
             allow_fallback=True,
+            role="benchmark",
         )
         if isinstance(res, dict) and not res.get("parse_error"):
             return res
     except Exception as exc:
-        print(f"[!] LLM-as-a-Judge failed: {exc}")
+        print(f"[!] Gemini LLM-as-a-Judge fallback triggered: {exc}")
     return None
 
 
@@ -358,22 +436,38 @@ def evaluate_sample(
     visual_category: str,
     surrounding_context: str = "",
     use_llm_judge: bool = False,
-    judge_model: str = "google/gemini-3.5-flash-lite",
+    judge_model: str = BENCHMARK_GEMINI_MODEL,
     api_key: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Compute complete metric bundle for a single sample prediction."""
+    """Compute complete metric bundle for a single sample prediction (with automatic rule fallback)."""
     gt = gt_dict or {}
     extremes_metrics = evaluate_extremes(analysis_dict, gt)
     checklist_metrics = evaluate_checklist(analysis_dict, visual_category)
 
+    why_text = analysis_dict.get("why_explanation")
+    val_text = analysis_dict.get("value_added")
+    overview_text = analysis_dict.get("overview")
+
     why_ref = gt.get("why_reference")
+    why_kws = gt.get("why_keywords")
     val_ref = gt.get("value_added_reference")
+    val_kws = gt.get("value_added_keywords")
     overview_ref = gt.get("overview_reference")
 
-    why_rouge_l = compute_rouge_l(analysis_dict.get("why_explanation"), why_ref) if why_ref else None
-    why_token_f1 = compute_token_f1(analysis_dict.get("why_explanation"), why_ref) if why_ref else None
-    value_rouge_l = compute_rouge_l(analysis_dict.get("value_added"), val_ref) if val_ref else None
-    overview_rouge_l = compute_rouge_l(analysis_dict.get("overview"), overview_ref) if overview_ref else None
+    why_rouge_l = compute_rouge_l(why_text, why_ref) if why_ref else None
+    why_token_f1 = compute_token_f1(why_text, why_ref) if why_ref else None
+    why_kw_cov = compute_keyword_coverage(why_text, keywords=why_kws, reference_text=why_ref)
+    value_rouge_l = compute_rouge_l(val_text, val_ref) if val_ref else None
+    value_kw_cov = compute_keyword_coverage(val_text, keywords=val_kws, reference_text=val_ref)
+    overview_rouge_l = compute_rouge_l(overview_text, overview_ref) if overview_ref else None
+
+    why_rule_score = compute_rule_explanation_score(
+        why_text, reference_text=why_ref, keywords=why_kws, check_causal_signal=True
+    )
+    value_added_rule_score = compute_rule_explanation_score(
+        val_text, reference_text=val_ref, keywords=val_kws, check_causal_signal=False
+    )
+    rule_quality_combined = round(0.55 * why_rule_score + 0.45 * value_added_rule_score, 4)
 
     judge_scores = None
     if use_llm_judge:
@@ -385,53 +479,82 @@ def evaluate_sample(
             api_key=api_key,
         )
 
+    judge_overall: Optional[float] = None
+    if isinstance(judge_scores, dict) and judge_scores.get("overall_judge_score") is not None:
+        try:
+            judge_overall = float(judge_scores["overall_judge_score"])
+        except (TypeError, ValueError):
+            judge_overall = None
+
+    if judge_overall is not None:
+        explanation_quality_score = round(max(0.0, min(1.0, judge_overall / 5.0)), 4)
+        quality_eval_source = "gemini_judge"
+    else:
+        explanation_quality_score = rule_quality_combined
+        quality_eval_source = "rule_overlap_fallback"
+
     return {
         **checklist_metrics,
         **extremes_metrics,
         "why_rouge_l": why_rouge_l,
         "why_token_f1": why_token_f1,
+        "why_keyword_cov": why_kw_cov,
+        "why_rule_score": why_rule_score,
         "value_added_rouge_l": value_rouge_l,
+        "value_added_keyword_cov": value_kw_cov,
+        "value_added_rule_score": value_added_rule_score,
         "overview_rouge_l": overview_rouge_l,
-        "judge_overall": judge_scores.get("overall_judge_score") if isinstance(judge_scores, dict) else None,
+        "explanation_quality_score": explanation_quality_score,
+        "quality_eval_source": quality_eval_source,
+        "judge_overall": judge_overall,
         "judge_detail": judge_scores,
     }
 
 
-def _avg(values: Sequence[Optional[float]]) -> Optional[float]:
+def _avg(values: Sequence[Optional[float]], digits: int = 4) -> Optional[float]:
     valid = [float(v) for v in values if v is not None]
     if not valid:
         return None
-    return round(sum(valid) / len(valid), 4)
+    return round(sum(valid) / len(valid), digits)
 
 
 def aggregate_benchmark_records(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Aggregate per-sample records by (model, visual_category, context_mode) plus ALL rollups."""
-    grouped: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = defaultdict(list)
+    """Aggregate per-sample records by (config_name, visual_category) plus ALL rollups."""
+    grouped: Dict[Tuple[str, str], List[Dict[str, Any]]] = defaultdict(list)
+    config_order: Dict[str, int] = {}
 
     for rec in records:
-        model = rec["model"]
+        cfg = rec.get("config_name") or f"{rec['model']}__{rec['context_mode']}"
+        if cfg not in config_order:
+            config_order[cfg] = len(config_order)
         cat = rec["visual_category"]
-        mode = rec["context_mode"]
-        grouped[(model, cat, mode)].append(rec)
-        grouped[(model, "ALL", mode)].append(rec)
+        grouped[(cfg, cat)].append(rec)
+        grouped[(cfg, "ALL")].append(rec)
 
     summary_rows: List[Dict[str, Any]] = []
     cat_order = {"chart": 0, "map": 1, "image": 2, "ALL": 3}
-    mode_order = {"image_only": 0, "with_context": 1}
 
     sorted_keys = sorted(
         grouped.keys(),
-        key=lambda k: (k[0], cat_order.get(k[1], 99), mode_order.get(k[2], 99)),
+        key=lambda k: (config_order.get(k[0], 999), cat_order.get(k[1], 99)),
     )
 
-    for model, cat, mode in sorted_keys:
-        items = grouped[(model, cat, mode)]
+    for cfg, cat in sorted_keys:
+        items = grouped[(cfg, cat)]
+        sample0 = items[0]
         metrics_list = [it["metrics"] for it in items]
+        latencies_ms = [
+            it.get("latency_ms") if it.get("latency_ms") is not None else (it.get("latency_s", 0.0) * 1000.0)
+            for it in items
+        ]
+
         summary_rows.append(
             {
-                "model": model,
+                "config_name": cfg,
+                "model": sample0["model"],
+                "model_role": sample0.get("model_role", "primary"),
+                "context_mode": sample0["context_mode"],
                 "visual_category": cat,
-                "context_mode": mode,
                 "num_samples": len(items),
                 "json_valid_rate": _avg([m.get("json_valid") for m in metrics_list]),
                 "extremes_acc": _avg([m.get("extremes_score") for m in metrics_list]),
@@ -439,12 +562,16 @@ def aggregate_benchmark_records(records: List[Dict[str, Any]]) -> List[Dict[str,
                 "max_value_acc": _avg([m.get("max_value_acc") for m in metrics_list]),
                 "min_target_acc": _avg([m.get("min_target_acc") for m in metrics_list]),
                 "min_value_acc": _avg([m.get("min_value_acc") for m in metrics_list]),
+                "why_rule_score": _avg([m.get("why_rule_score") for m in metrics_list]),
                 "why_rouge_l": _avg([m.get("why_rouge_l") for m in metrics_list]),
                 "why_token_f1": _avg([m.get("why_token_f1") for m in metrics_list]),
+                "why_keyword_cov": _avg([m.get("why_keyword_cov") for m in metrics_list]),
+                "value_added_rule_score": _avg([m.get("value_added_rule_score") for m in metrics_list]),
                 "value_added_rouge_l": _avg([m.get("value_added_rouge_l") for m in metrics_list]),
+                "explanation_quality_score": _avg([m.get("explanation_quality_score") for m in metrics_list]),
                 "checklist_score": _avg([m.get("checklist_score") for m in metrics_list]),
-                "judge_overall": _avg([m.get("judge_overall") for m in metrics_list]),
-                "avg_latency_s": _avg([it.get("latency_s") for it in items]),
+                "judge_overall": _avg([m.get("judge_overall") for m in metrics_list], digits=2),
+                "avg_latency_ms": _avg(latencies_ms, digits=1),
             }
         )
 

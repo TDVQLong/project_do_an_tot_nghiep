@@ -207,12 +207,21 @@ def _build_legacy_result(
             sections.append("**Cực trị & Xếp hạng:**\n" + "\n".join(ext_lines))
 
     extra = analysis.raw_or_structured or {}
-    if extra.get("trend_and_comparison"):
-        sections.append(f"**Xu hướng & So sánh:** {extra['trend_and_comparison']}")
-    if extra.get("spatial_distribution"):
-        sections.append(f"**Phân bố không gian:** {extra['spatial_distribution']}")
-    if isinstance(extra.get("key_details"), list) and extra["key_details"]:
-        bullets = "\n".join(f"- {item}" for item in extra["key_details"])
+    if analysis.legend_and_scale:
+        sections.append(f"**Chú giải / Đơn vị & Thang đo:** {analysis.legend_and_scale}")
+    trend_text = (
+        analysis.trend_or_distribution
+        or extra.get("trend_and_comparison")
+        or extra.get("spatial_distribution")
+    )
+    if trend_text:
+        label_trend = "Phân bố không gian" if analysis.visual_category == "map" else "Xu hướng & So sánh"
+        sections.append(f"**{label_trend}:** {trend_text}")
+    details_list = analysis.key_details or (
+        extra.get("key_details") if isinstance(extra.get("key_details"), list) else []
+    )
+    if details_list:
+        bullets = "\n".join(f"- {item}" for item in details_list)
         sections.append(f"**Chi tiết nổi bật:**\n{bullets}")
     if analysis.why_explanation:
         sections.append(f"**Giải thích nguyên nhân (Tại sao?):** {analysis.why_explanation}")
@@ -337,12 +346,14 @@ def inspect_visual_region_detailed(
 
     # Compose user_query enriched with interaction metadata (clicked point / custom region)
     query_parts: List[str] = []
+    relative_click_coords: Optional[Dict[str, float]] = None
     if resolved_mode == "point" and click_x is not None and click_y is not None:
         ey1, ex1, ey2, ex2 = active_box_norm
         rel_x = ((click_x * 10.0 - ex1) / max(1.0, float(ex2 - ex1))) * 100.0
         rel_y = ((click_y * 10.0 - ey1) / max(1.0, float(ey2 - ey1))) * 100.0
         rel_x = max(0.0, min(100.0, rel_x))
         rel_y = max(0.0, min(100.0, rel_y))
+        relative_click_coords = {"x": round(rel_x, 1), "y": round(rel_y, 1)}
         query_parts.append(
             f"Người dùng đã click tại điểm tọa độ (X={click_x:.1f}%, Y={click_y:.1f}% trên trang; "
             f"tương đương vị trí X={rel_x:.0f}%, Y={rel_y:.0f}% bên trong ảnh cắt). "
@@ -386,13 +397,23 @@ def inspect_visual_region_detailed(
     center_x = click_x if click_x is not None else round((active_box_norm[1] + active_box_norm[3]) / 20.0, 1)
     center_y = click_y if click_y is not None else round((active_box_norm[0] + active_box_norm[2]) / 20.0, 1)
 
+    ymin_n, xmin_n, ymax_n, xmax_n = active_box_norm
     selected_region = {
         "mode": resolved_mode,
         "page_num": page_num,
+        "page_size": {"width": target_page["width"], "height": target_page["height"]},
         "visual_category": resolved_category,
         "bbox_norm": list(active_box_norm),
+        "bbox_pct": {
+            "top": round(ymin_n / 10.0, 2),
+            "left": round(xmin_n / 10.0, 2),
+            "width": round((xmax_n - xmin_n) / 10.0, 2),
+            "height": round((ymax_n - ymin_n) / 10.0, 2),
+        },
         "bbox_px": bbox_px,
         "click_coords": {"x": round(center_x, 1), "y": round(center_y, 1)},
+        "relative_click_coords": relative_click_coords,
+        "crop_image_data": f"data:image/png;base64,{patch_b64}",
         "element": matched_element,
     }
 

@@ -50,38 +50,58 @@ class ExtremesSummary(BaseModel):
 
     highest_or_best: Optional[ExtremeItem] = Field(
         default=None,
-        description="Hạng mục/giá trị cao nhất hoặc tốt nhất",
+        description="Hạng mục/vùng có giá trị cao nhất, tốt nhất hoặc nổi bật nhất",
     )
     lowest_or_worst: Optional[ExtremeItem] = Field(
         default=None,
-        description="Hạng mục/giá trị thấp nhất hoặc kém nhất",
+        description="Hạng mục/vùng có giá trị thấp nhất, kém nhất hoặc ít nổi bật nhất",
     )
 
 
 class VisualAnalysisResult(BaseModel):
-    """Unified multimodal VLM/LLM analysis schema for chart, map, and image objects."""
+    """Unified multimodal VLM/LLM analysis schema aligned across chart, map, and image prompts."""
 
     visual_category: VisualCategory = Field(
         description="Phân loại đối tượng trực quan chuẩn: 'chart' | 'map' | 'image'",
     )
+    chart_type: Optional[str] = Field(
+        default=None,
+        description="Tên loại biểu đồ (Bar Chart, Line Chart, Pie Chart, Area Chart, Combo Chart...)",
+    )
+    map_type: Optional[str] = Field(
+        default=None,
+        description="Loại bản đồ (Choropleth Map, Bản đồ hành chính, Bản đồ quy hoạch...)",
+    )
+    legend_and_scale: Optional[str] = Field(
+        default=None,
+        description="Trục tọa độ, đơn vị, thang màu hoặc chú giải (legend) & mức độ trên biểu đồ/bản đồ",
+    )
     overview: str = Field(
         default="",
-        description="Nội dung tổng quan về biểu đồ, bản đồ hoặc hình ảnh/sơ đồ",
+        description="Tổng quan nội dung biểu đồ, bản đồ hoặc hình ảnh/sơ đồ",
     )
     extremes: Optional[ExtremesSummary] = Field(
         default=None,
-        description="Giá trị/hạng mục cao nhất (max/tốt nhất) và thấp nhất (min/kém nhất) kèm ghi chú",
+        description="Giá trị/vùng cao nhất (max/tốt nhất/nổi bật nhất) và thấp nhất (min/kém nhất/ít nổi bật nhất)",
+    )
+    trend_or_distribution: str = Field(
+        default="",
+        description="Xu hướng & so sánh chính (với chart) hoặc quy luật phân bố không gian (với map)",
     )
     why_explanation: str = Field(
         default="",
         description=(
-            "Giải thích 'tại sao' dựa trên hình ảnh kết hợp ngữ cảnh văn bản xung quanh "
+            "Lý giải 'tại sao' dựa trên hình ảnh kết hợp ngữ cảnh văn bản xung quanh "
             "(nếu văn bản không nêu rõ nguyên nhân thì ghi rõ là văn bản không đề cập trực tiếp)"
         ),
     )
     value_added: str = Field(
         default="",
-        description="Thông tin cốt lõi mà hình ảnh/biểu đồ/bản đồ mang lại cho văn bản",
+        description="Thông tin cốt lõi hình ảnh/biểu đồ/bản đồ mang lại và vai trò bổ sung cho văn bản",
+    )
+    key_details: List[str] = Field(
+        default_factory=list,
+        description="Các chi tiết, nhãn chữ, bước xử lý hoặc yếu tố nổi bật quan sát được trên hình/sơ đồ",
     )
     user_query_answer: Optional[str] = Field(
         default=None,
@@ -89,7 +109,7 @@ class VisualAnalysisResult(BaseModel):
     )
     raw_or_structured: Dict[str, Any] = Field(
         default_factory=dict,
-        description="Dữ liệu có cấu trúc bổ sung (bảng số liệu, chi tiết vùng bản đồ, các bước sơ đồ, JSON gốc...)",
+        description="Dữ liệu có cấu trúc bổ sung (data_table_summary, regions_summary, thông tin gốc hoặc parse_error fallback)",
     )
 
 

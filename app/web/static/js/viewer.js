@@ -80,7 +80,7 @@ async function submitDocumentUpload() {
 
   const formData = new FormData();
   formData.append('file', selectedUploadFile);
-  formData.append('model_name', selectedModel);
+  if (selectedModel) formData.append('model_name', selectedModel);
 
   try {
     const res = await fetch('/api/upload-document', { method: 'POST', body: formData });
@@ -96,8 +96,9 @@ async function submitDocumentUpload() {
     currentDoc = data;
     activePointData = null;
     lastInspectRequest = null;
+    const badgeLabel = selectedModel ? selectedModel.split('/').pop() : 'Primary (.env)';
     document.getElementById('activeModelBadge').innerHTML =
-      `<i class="fa-solid fa-brain me-1"></i>VLM: ${escapeHtml(selectedModel.split('/').pop())}`;
+      `<i class="fa-solid fa-brain me-1"></i>Primary VLM: ${escapeHtml(badgeLabel)}`;
     document.getElementById('uploadModal').style.display = 'none';
     switchOverviewMode();
     renderDocumentView(data);
@@ -110,7 +111,27 @@ async function submitDocumentUpload() {
 
 function clearSelectionMarkers() {
   document.querySelectorAll('.step-box').forEach((b) => b.classList.remove('active'));
-  document.querySelectorAll('.click-pin, .active-region-box, .selection-marquee').forEach((el) => el.remove());
+  document.querySelectorAll('.click-pin, .active-region-box, .selection-marquee, .context-highlight-box').forEach((el) => el.remove());
+}
+
+function showContextHighlight(pageNum, box2d) {
+  document.querySelectorAll('.context-highlight-box').forEach((el) => el.remove());
+  if (!Array.isArray(box2d) || box2d.length !== 4) return;
+  const pageCard = document.getElementById(`pageCard_${pageNum}`);
+  if (!pageCard) return;
+
+  const [ymin, xmin, ymax, xmax] = box2d;
+  const hl = document.createElement('div');
+  hl.className = 'context-highlight-box';
+  hl.style.top = `${ymin / 10.0}%`;
+  hl.style.left = `${xmin / 10.0}%`;
+  hl.style.width = `${Math.max(2, (xmax - xmin) / 10.0)}%`;
+  hl.style.height = `${Math.max(1.5, (ymax - ymin) / 10.0)}%`;
+  pageCard.appendChild(hl);
+}
+
+function clearContextHighlight() {
+  document.querySelectorAll('.context-highlight-box').forEach((el) => el.remove());
 }
 
 function attachRegionDragHandlers(pageCard, pageNum) {
@@ -430,7 +451,7 @@ function renderPointDetail(data) {
   modeBadge.innerText = MODE_LABELS[region.mode] || 'Tương tác';
 
   const subTypeBadge = document.getElementById('subTypeBadge');
-  const subTypeText = extra.chart_type || extra.map_type || '';
+  const subTypeText = analysis.chart_type || analysis.map_type || extra.chart_type || extra.map_type || '';
   if (subTypeText) {
     subTypeBadge.style.display = 'inline-block';
     subTypeBadge.innerText = subTypeText;
@@ -441,12 +462,21 @@ function renderPointDetail(data) {
   const titleText = (data.result && data.result.title) || 'Vùng trực quan được chọn';
   document.getElementById('contextStatusText').innerText = titleText;
   document.getElementById('pointCoords').innerText = `Trang ${data.page_num}`;
-  document.getElementById('detailThumb').src = data.patch_b64 || '';
+  document.getElementById('detailThumb').src = region.crop_image_data || data.patch_b64 || '';
   document.getElementById('detailTitle').innerText = titleText;
 
-  const boxText = Array.isArray(region.bbox_norm) ? `[${region.bbox_norm.join(', ')}]` : '';
-  document.getElementById('detailRegionMeta').innerText =
-    `${MODE_LABELS[region.mode] || 'Chọn vùng'} • Tọa độ chuẩn ${boxText}`;
+  const metaParts = [MODE_LABELS[region.mode] || 'Chọn vùng'];
+  if (region.bbox_pct) {
+    metaParts.push(
+      `Vùng (${region.bbox_pct.left}%, ${region.bbox_pct.top}%, ${region.bbox_pct.width}%×${region.bbox_pct.height}%)`
+    );
+  } else if (Array.isArray(region.bbox_norm)) {
+    metaParts.push(`Tọa độ chuẩn [${region.bbox_norm.join(', ')}]`);
+  }
+  if (region.relative_click_coords) {
+    metaParts.push(`Điểm trong ảnh (${region.relative_click_coords.x}%, ${region.relative_click_coords.y}%)`);
+  }
+  document.getElementById('detailRegionMeta').innerText = metaParts.join(' • ');
 
   // User Query Answer (if user supplied optional question)
   const uqBlock = document.getElementById('blockUserQueryAnswer');
@@ -457,17 +487,26 @@ function renderPointDetail(data) {
     uqBlock.style.display = 'none';
   }
 
-  // BLOCK 1: TỔNG QUAN NỘI DUNG
+  // BLOCK 1: TỔNG QUAN NỘI DUNG + CHÚ GIẢI / THANG ĐO
   document.getElementById('overviewContent').innerHTML = renderSafeMarkdown(
     analysis.overview || (data.result && data.result.summary) || 'Chưa có thông tin tổng quan.'
   );
+  const legendScale = analysis.legend_and_scale || extra.legend_and_scale || '';
+  const legendBox = document.getElementById('legendScaleBox');
+  if (legendScale) {
+    legendBox.style.display = 'block';
+    document.getElementById('legendScaleContent').innerText = legendScale;
+  } else {
+    legendBox.style.display = 'none';
+  }
 
   // BLOCK 2: CAO NHẤT / TỐT NHẤT & THẤP NHẤT / KÉM NHẤT
   const extremesBlock = document.getElementById('blockExtremes');
   const extremes = analysis.extremes;
   const hasMax = extremes && extremes.highest_or_best;
   const hasMin = extremes && extremes.lowest_or_worst;
-  const trendText = extra.trend_and_comparison || extra.spatial_distribution || '';
+  const trendText =
+    analysis.trend_or_distribution || extra.trend_and_comparison || extra.spatial_distribution || '';
 
   if (hasMax || hasMin || trendText) {
     extremesBlock.style.display = 'block';
@@ -509,38 +548,78 @@ function renderPointDetail(data) {
   );
 
   const ctxContent = document.getElementById('surroundingContextContent');
-  const ctxHtmlParts = [];
-  if (context.caption) {
-    ctxHtmlParts.push(
-      `<div class="context-quote-item"><span class="badge bg-primary-subtle text-primary me-1">Caption</span>"${escapeHtml(context.caption)}"</div>`
-    );
-  }
-  if (Array.isArray(context.nearby_paragraphs) && context.nearby_paragraphs.length > 0) {
-    context.nearby_paragraphs.forEach((para, idx) => {
-      ctxHtmlParts.push(
-        `<div class="context-quote-item"><span class="badge bg-secondary-subtle text-dark me-1">Đoạn #${idx + 1}</span>"${escapeHtml(para)}"</div>`
-      );
-    });
-  }
-  if (ctxHtmlParts.length === 0) {
-    const warnMsg =
-      context.warning ||
-      'Không tìm thấy đoạn văn bản đi kèm (ảnh đơn lẻ hoặc PDF scan không có lớp văn bản).';
-    ctxHtmlParts.push(
-      `<div class="text-warning-emphasis"><i class="fa-solid fa-triangle-exclamation me-1"></i>${escapeHtml(warnMsg)}</div>`
-    );
-  }
-  ctxContent.innerHTML = ctxHtmlParts.join('');
+  ctxContent.innerHTML = '';
+  const contextBlocks = Array.isArray(context.context_blocks) ? context.context_blocks : [];
+  const ctxPageNum = context.page_num || data.page_num;
 
-  // BLOCK 4: THÔNG TIN HÌNH ẢNH MANG LẠI
+  if (contextBlocks.length > 0) {
+    const roleMeta = {
+      caption: { label: 'Caption', cls: 'bg-primary-subtle text-primary' },
+      causal_or_reference: { label: 'Dẫn chiếu / Lý giải', cls: 'bg-warning-subtle text-warning-emphasis' },
+      nearby_paragraph: { label: 'Đoạn lân cận', cls: 'bg-secondary-subtle text-dark' },
+    };
+    contextBlocks.forEach((blk) => {
+      const meta = roleMeta[blk.role] || roleMeta.nearby_paragraph;
+      const itemDiv = document.createElement('div');
+      itemDiv.className = 'context-quote-item';
+      const hasBox = Array.isArray(blk.box_2d) && blk.box_2d.length === 4;
+      if (hasBox) {
+        itemDiv.setAttribute('data-has-box', 'true');
+        itemDiv.title = 'Di chuột để đối chiếu vị trí đoạn văn bản trên trang';
+        itemDiv.addEventListener('mouseenter', () => showContextHighlight(ctxPageNum, blk.box_2d));
+        itemDiv.addEventListener('mouseleave', () => clearContextHighlight());
+      }
+      itemDiv.innerHTML = `<span class="badge ${meta.cls} me-1">${meta.label}</span>"${escapeHtml(blk.text)}"`;
+      ctxContent.appendChild(itemDiv);
+    });
+  } else {
+    const fallbackParts = [];
+    if (context.caption) {
+      fallbackParts.push(
+        `<div class="context-quote-item"><span class="badge bg-primary-subtle text-primary me-1">Caption</span>"${escapeHtml(context.caption)}"</div>`
+      );
+    }
+    if (Array.isArray(context.nearby_paragraphs) && context.nearby_paragraphs.length > 0) {
+      context.nearby_paragraphs.forEach((para, idx) => {
+        fallbackParts.push(
+          `<div class="context-quote-item"><span class="badge bg-secondary-subtle text-dark me-1">Đoạn #${idx + 1}</span>"${escapeHtml(para)}"</div>`
+        );
+      });
+    }
+    if (fallbackParts.length === 0) {
+      const warnMsg =
+        context.warning ||
+        'Không tìm thấy đoạn văn bản đi kèm (ảnh đơn lẻ hoặc PDF scan không có lớp văn bản).';
+      fallbackParts.push(
+        `<div class="text-warning-emphasis"><i class="fa-solid fa-triangle-exclamation me-1"></i>${escapeHtml(warnMsg)}</div>`
+      );
+    }
+    ctxContent.innerHTML = fallbackParts.join('');
+  }
+
+  // BLOCK 4: THÔNG TIN HÌNH ẢNH / BIỂU ĐỒ / BẢN ĐỒ MANG LẠI
+  const valueTitleMap = {
+    chart: '4. Thông tin biểu đồ mang lại cho văn bản',
+    map: '4. Thông tin bản đồ mang lại cho văn bản',
+    image: '4. Thông tin hình ảnh / sơ đồ mang lại cho văn bản',
+  };
+  document.getElementById('valueAddedTitle').innerHTML =
+    `<i class="fa-solid fa-gem me-1"></i>${valueTitleMap[category] || valueTitleMap.image}`;
+
   document.getElementById('valueAddedContent').innerHTML = renderSafeMarkdown(
     analysis.value_added || extra.information_conveyed || 'Hình ảnh trực quan hóa thông tin bổ trợ cho nội dung tài liệu.'
   );
 
+  const keyDetails =
+    Array.isArray(analysis.key_details) && analysis.key_details.length > 0
+      ? analysis.key_details
+      : Array.isArray(extra.key_details)
+        ? extra.key_details
+        : [];
   const keyDetailsEl = document.getElementById('keyDetailsList');
-  if (Array.isArray(extra.key_details) && extra.key_details.length > 0) {
+  if (keyDetails.length > 0) {
     keyDetailsEl.style.display = 'block';
-    keyDetailsEl.innerHTML = extra.key_details.map((item) => `<li>${escapeHtml(item)}</li>`).join('');
+    keyDetailsEl.innerHTML = keyDetails.map((item) => `<li>${escapeHtml(item)}</li>`).join('');
   } else {
     keyDetailsEl.style.display = 'none';
     keyDetailsEl.innerHTML = '';
@@ -557,9 +636,13 @@ function renderPointDetail(data) {
     tableContainer.innerHTML = '';
   }
 
-  // RAW JSON CONTENT (omit lengthy base64 image string for clean technical presentation)
+  // RAW JSON CONTENT (omit lengthy base64 image strings for clean technical presentation)
+  const regionForJson = data.selected_region ? { ...data.selected_region } : {};
+  if (regionForJson.crop_image_data) {
+    regionForJson.crop_image_data = '[base64_image_omitted]';
+  }
   const cleanJson = {
-    selected_region: data.selected_region,
+    selected_region: regionForJson,
     surrounding_context: data.surrounding_context,
     analysis: data.analysis,
   };
@@ -706,5 +789,23 @@ function applyZoom() {
 }
 
 window.onload = () => {
+  const optInput = document.getElementById('optionalQueryInput');
+  if (optInput) {
+    optInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && lastInspectRequest) {
+        e.preventDefault();
+        reanalyzeActiveRegion();
+      }
+    });
+  }
+  const askInput = document.getElementById('askInput');
+  if (askInput) {
+    askInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        askPointQuestion();
+      }
+    });
+  }
   showUploadModal();
 };

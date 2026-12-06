@@ -26,7 +26,7 @@
       <i class="fa-solid fa-cloud-arrow-up me-1"></i>Tải tài liệu mới
     </button>
     <span class="badge bg-primary px-3 py-2" id="activeModelBadge">
-      <i class="fa-solid fa-brain me-1"></i>VLM: gemini-3.5-flash-lite
+      <i class="fa-solid fa-brain me-1"></i>Primary VLM: Qwen2.5-VL-3B
     </span>
   </div>
 </nav>
@@ -193,6 +193,10 @@
             <i class="fa-solid fa-eye me-1"></i>1. Tổng quan nội dung
           </div>
           <div class="small text-dark" id="overviewContent"></div>
+          <div class="legend-scale-box small mt-2" id="legendScaleBox" style="display:none;">
+            <span class="fw-bold text-secondary"><i class="fa-solid fa-ruler-combined me-1"></i>Chú giải / Thang đo:</span>
+            <span id="legendScaleContent" class="text-dark"></span>
+          </div>
         </div>
 
         <!-- KHỐI 2: CAO NHẤT / TỐT NHẤT & THẤP NHẤT / KÉM NHẤT (MAX / MIN) -->
@@ -232,9 +236,9 @@
           </div>
         </div>
 
-        <!-- KHỐI 4: THÔNG TIN HÌNH ẢNH MANG LẠI -->
+        <!-- KHỐI 4: THÔNG TIN HÌNH ẢNH / BIỂU ĐỒ / BẢN ĐỒ MANG LẠI -->
         <div class="analysis-block analysis-value-block mb-3" id="blockValueAdded">
-          <div class="analysis-block-title text-success">
+          <div class="analysis-block-title text-success" id="valueAddedTitle">
             <i class="fa-solid fa-gem me-1"></i>4. Thông tin hình ảnh mang lại cho văn bản
           </div>
           <div class="small text-dark" id="valueAddedContent"></div>
@@ -297,12 +301,12 @@
     </div>
 
     <div class="text-start mb-3">
-      <label class="form-label small fw-bold text-muted mb-1">Mô hình VLM (Bước 2 & Bước 4):</label>
+      <label class="form-label small fw-bold text-muted mb-1">Mô hình VLM chính (1B–3B / LoRA — cấu hình qua PRIMARY_VLM_MODEL):</label>
       <select class="form-select form-select-sm" id="modalModelSelect">
-        <option value="google/gemini-3.5-flash-lite" selected>Google: Gemini 3.5 Flash Lite (Khuyên dùng - Nhanh & Rẻ)</option>
-        <option value="google/gemini-3.8-flash">Google: Gemini 3.8 Flash (Độ chính xác cao)</option>
-        <option value="openai/gpt-4o-mini">OpenAI: GPT-4o-mini</option>
-        <option value="qwen/qwen3.8-flash">Qwen: Qwen 3.8 Flash</option>
+        <option value="" selected>Mặc định theo .env (PRIMARY_VLM_MODEL / LoRA adapter)</option>
+        <option value="Qwen/Qwen2.5-VL-3B-Instruct">Qwen/Qwen2.5-VL-3B-Instruct (3B — Khuyên dùng)</option>
+        <option value="OpenGVLab/InternVL2_5-2B">OpenGVLab/InternVL2_5-2B (2B)</option>
+        <option value="HuggingFaceTB/SmolVLM-2.2B-Instruct">HuggingFaceTB/SmolVLM-2.2B-Instruct (2.2B)</option>
       </select>
     </div>
 

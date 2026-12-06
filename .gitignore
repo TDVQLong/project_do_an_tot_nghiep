@@ -44,6 +44,7 @@ env/
 *.zip
 output_*/
 outputs/
+experiments/results/
 tmp/
 temp/
 

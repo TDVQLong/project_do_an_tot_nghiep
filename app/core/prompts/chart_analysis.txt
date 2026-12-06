@@ -6,28 +6,29 @@ Ngữ cảnh văn bản (Caption & đoạn văn liên quan):
 Câu hỏi / Trọng tâm bổ sung của người dùng (nếu có):
 {user_query}
 
-Hãy trả về kết quả dưới dạng JSON theo đúng schema sau:
+Hãy trả về DUY NHẤT một đối tượng JSON hợp lệ theo đúng schema sau:
 {
   "visual_category": "chart",
-  "chart_type": "Tên loại biểu đồ (ví dụ: Bar Chart, Line Chart, Pie Chart, Stacked Bar Chart, Area Chart, Scatter Plot, Combo Chart, hoặc loại khác)",
-  "overview": "Tóm tắt ngắn gọn biểu đồ đo lường chỉ tiêu gì, cho đối tượng nào, trong khoảng thời gian/phạm vi nào và đơn vị tính là gì.",
-  "extremes_and_ranking": {
+  "chart_type": "Tên loại biểu đồ (ví dụ: Bar Chart, Grouped Bar Chart, Stacked Bar Chart, Line Chart, Pie Chart, Area Chart, Combo Chart, Scatter Plot, Radar Chart...)",
+  "legend_and_scale": "Các trục tọa độ, đơn vị tính và chú giải (legend) đọc được trên biểu đồ.",
+  "overview": "Tổng quan ngắn gọn biểu đồ đo lường chỉ tiêu gì, cho đối tượng nào, trong khoảng thời gian/phạm vi nào và đơn vị tính là gì.",
+  "extremes": {
     "highest_or_best": {
       "target": "Hạng mục / mốc thời gian / nhóm có giá trị cao nhất hoặc tốt nhất",
       "value": "Giá trị cụ thể kèm đơn vị",
-      "reason_or_note": "Ghi chú so sánh với các mục khác"
+      "reason_or_note": "Ghi chú ngắn so sánh với các mục khác"
     },
     "lowest_or_worst": {
       "target": "Hạng mục / mốc thời gian / nhóm có giá trị thấp nhất hoặc kém nhất",
       "value": "Giá trị cụ thể kèm đơn vị",
-      "reason_or_note": "Ghi chú so sánh với các mục khác"
+      "reason_or_note": "Ghi chú ngắn so sánh với các mục khác"
     }
   },
-  "trend_and_comparison": "Mô tả xu hướng chính (tăng/giảm/biến động), khoảng cách chênh lệch đáng chú ý hoặc điểm giao cắt/đột biến quan trọng.",
-  "why_explanation": "Giải thích TẠI SAO có kết quả cao nhất/thấp nhất hoặc xu hướng như vậy dựa trên ngữ cảnh văn bản đi kèm (nếu văn bản không nêu rõ, ghi rõ là văn bản không đề cập trực tiếp và phân tích cơ sở quan sát được).",
-  "value_added_to_text": "Thông tin cốt lõi mà biểu đồ này mang lại cho người đọc so với việc chỉ đọc đoạn văn bản.",
+  "trend_and_comparison": "Mô tả xu hướng chính (tăng/giảm/ổn định/biến động), chênh lệch đáng chú ý hoặc mốc đột biến quan trọng.",
+  "why_explanation": "Lý giải TẠI SAO có giá trị cao nhất/thấp nhất hoặc xu hướng như vậy dựa trên ngữ cảnh văn bản xung quanh (nếu văn bản không nêu rõ nguyên nhân, ghi rõ là 'Văn bản không đề cập trực tiếp nguyên nhân' và nêu cơ sở quan sát được).",
+  "value_added": "Thông tin cốt lõi mà biểu đồ này mang lại và bổ sung cho người đọc so với việc chỉ đọc đoạn văn bản.",
   "data_table_summary": [
-    {"label": "Nhãn/mốc", "series_or_group": "Nhóm/chuỗi (nếu có)", "value": "Giá trị"}
+    {"label": "Nhãn/mốc", "series_or_group": "Nhóm/chuỗi (nếu có)", "value": "Giá trị kèm đơn vị"}
   ],
-  "user_query_answer": "Trả lời trực tiếp câu hỏi của người dùng nếu có, hoặc để null nếu không có câu hỏi riêng."
+  "user_query_answer": "Trả lời trực tiếp câu hỏi bổ sung của người dùng nếu có, hoặc để null nếu không có câu hỏi riêng."
 }

@@ -7,22 +7,27 @@
 
 ---
 
-## 1. Giới thiệu bài toán & Điểm nổi bật
+## 1. Giới thiệu bài toán & Kiến trúc 2 vai trò mô hình
 
-Hệ thống xây dựng một **Trình đọc & Bóc tách Tài liệu Thông minh (Smart Interactive Document AI)** theo **Kiến trúc Phân tầng Lai**, sử dụng trực tiếp **mô hình Thị giác - Ngôn ngữ đa phương thức (VLM/LLM)** cho cả phát hiện bố cục (Bước 2) lẫn trích xuất – suy luận gắn ngữ cảnh (Bước 3 & 4) trên 3 loại đối tượng trực quan cốt lõi: **`chart` (Biểu đồ)**, **`map` (Bản đồ)** và **`image` (Hình ảnh / Sơ đồ)**.
+Hệ thống xây dựng một **Trình đọc & Bóc tách Tài liệu Thông minh (Smart Interactive Document AI)** theo **Kiến trúc Phân tầng Lai**, tách bạch rõ **2 vai trò mô hình**:
 
-### Các tính năng chính
-- **Trình đọc tài liệu Full-A4 (Cột trái):** Cuộn mượt toàn bộ các trang PDF/ảnh, giữ nguyên dòng chảy ngữ cảnh.
-  - **Chế độ Click Box / Điểm:** Khung viền trong suốt 100% không che nội dung gốc (bấm Box cho biểu đồ/sơ đồ; chấm điểm sóng radar đỏ cho bản đồ/hình ảnh).
-  - **Chế độ Khoanh vùng tự do:** Kéo chuột chọn vùng bất kỳ (`region_box`) trên tài liệu để phân tích tức thì.
-  - **Trích xuất ngữ cảnh không gian (`surrounding_context`):** Tự động ghép Caption và các đoạn văn bản lân cận dựa trên tọa độ `text_blocks` (có phát hiện & cảnh báo rõ khi PDF scan/ảnh không có text layer).
-- **Bảng phân tích 4 khối trực quan (Cột phải):**
-  1. **Tổng quan nội dung** (`overview`)
-  2. **Cao nhất / Tốt nhất & Thấp nhất / Kém nhất** (`extremes` — Max / Min)
-  3. **Lý giải "Tại sao?"** (`why_explanation`) kèm nguyên văn ngữ cảnh văn bản đã đối chiếu
-  4. **Thông tin hình ảnh mang lại cho văn bản** (`value_added`) + bảng dữ liệu trích xuất Markdown
-  - Hỗ trợ **câu hỏi tùy chọn** gửi kèm khi chọn vùng, nút **Phân tích lại**, hỏi đáp mở rộng, và nút **bật/tắt xem JSON gốc** phục vụ báo cáo kỹ thuật.
-- **Bộ khung Thực nghiệm & Ablation Study (`experiments/`):** So sánh các mô hình VLM theo từng loại (`chart`, `map`, `image`) và đối chiếu **`with_context` vs `image_only`** với đầy đủ độ đo (Max/Min Relaxed Accuracy $\pm 5\%$, ROUGE-L, Token F1, Criteria Checklist, tùy chọn LLM-as-a-Judge) và xuất bảng CSV/JSON.
+1. **Model chính của hệ thống (1B–3B tham số, hỗ trợ fine-tune LoRA/QLoRA):** cấu hình qua `PRIMARY_VLM_MODEL` *(mặc định `Qwen/Qwen2.5-VL-3B-Instruct`, hỗ trợ đổi sang `InternVL2_5-2B`, `SmolVLM-2.2B` hoặc gắn `PRIMARY_VLM_LORA_ADAPTER` sau fine-tune)*.
+2. **Model đối chứng Benchmark (Reference Upper-bound):** cấu hình riêng qua `BENCHMARK_GEMINI_MODEL` *(mặc định `gemini-2.5-flash`)* — **chỉ sử dụng trong `experiments/`** để so sánh và làm LLM-as-a-Judge, không bao giờ dùng nhầm làm mặc định cho ứng dụng chính.
+
+### Tính năng cốt lõi
+- **Full-A4 Document Viewer (Cột trái):** Hiển thị nguyên vẹn các trang PDF/ảnh cuộn liên tục, hỗ trợ ảnh inline & biểu đồ vector trong PDF.
+  - **Click Box / Điểm:** Khung viền trong suốt 100% không che hình gốc; bấm Box cho biểu đồ/sơ đồ và chấm điểm sóng radar cho bản đồ/hình ảnh.
+  - **Khoanh vùng tự do:** Kéo chuột chọn vùng `region_box` bất kỳ trên trang.
+  - **Trích xuất `surrounding_context` nhân quả:** Tự động ghép `Caption` và các đoạn văn bản lân cận chứa từ khóa dẫn chiếu / lý giải nguyên nhân (`causal_or_reference`), kèm tọa độ `box_2d` để hover đối chiếu trực tiếp lên trang tài liệu.
+- **Bảng phân tích 4 mục đồng nhất cho `chart` / `map` / `image` (Cột phải):**
+  1. **Tổng quan nội dung** (`overview`) + **Chú giải / Thang đo** (`legend_and_scale`)
+  2. **Cao nhất / Tốt nhất & Thấp nhất / Kém nhất** (`extremes` — Max/Min) + **Xu hướng / Phân bố không gian** (`trend_or_distribution`)
+  3. **Lý giải "Tại sao?"** (`why_explanation`) + hiển thị nguyên văn `surrounding_context` đã dùng để đối chiếu
+  4. **Thông tin biểu đồ / bản đồ / hình ảnh mang lại** (`value_added`) + bảng dữ liệu trích xuất Markdown
+  - Hỗ trợ nhập **câu hỏi tùy chọn** (nhấn `Enter` để phân tích lại), hỏi đáp mở rộng, và nút bật/tắt **JSON gốc** (parse JSON 4 lớp có fallback chống sập API khi model sinh dư text).
+- **Thực nghiệm & Chuẩn bị dữ liệu Fine-tune LoRA/QLoRA (`experiments/`):**
+  - [prepare_finetune_data.py](experiments/prepare_finetune_data.py): chuyển đổi dataset mẫu sang JSONL huấn luyện chuẩn `qwen_vl` (`Qwen2.5-VL-3B`) hoặc `sharegpt` (`InternVL2.5-2B` / LLaMA-Factory), chia `train.jsonl`/`val.jsonl` phân tầng theo `chart`/`map`/`image`.
+  - [benchmark_vlms.py](experiments/benchmark_vlms.py): so sánh 3 cấu hình (`small_vlm_image_only`, `small_vlm_with_context`, `gemini_flash_benchmark`) trên dataset JSON/JSONL, đo Max/Min Accuracy, Gemini Flash Judge + rule/keyword/overlap fallback, `avg_latency_ms` và xuất báo cáo vào `experiments/results/`.
 
 ---
 
@@ -30,43 +35,43 @@ Hệ thống xây dựng một **Trình đọc & Bóc tách Tài liệu Thông m
 
 ```text
 project_do_an_tot_nghiep/
-├── .gitignore                 # Bỏ qua file mật (.env), ảnh/PDF và outputs tạm
-├── .env.example               # Mẫu cấu hình API key & model mặc định
+├── .gitignore                 # Bỏ qua .env, ảnh/PDF và experiments/results/
+├── .env.example               # Mẫu cấu hình tách rõ PRIMARY_VLM_MODEL & BENCHMARK_GEMINI_MODEL
 ├── README.md                  # Tài liệu tổng quan & hướng dẫn sử dụng
 ├── requirements.txt           # Danh sách thư viện Python
 │
-├── app/                       # Mã nguồn chính của hệ thống Web & AI Pipeline
+├── app/
 │   ├── main.py                # Khởi chạy FastAPI server & phục vụ giao diện
-│   ├── config.py              # Nạp biến môi trường (.env) & cấu hình hệ thống
+│   ├── config.py              # Nạp .env, tách cấu hình model chính (1B-3B/LoRA) và benchmark
 │   ├── api/
 │   │   └── routes.py          # REST API: /upload-document, /inspect-point, /analyze-region, /ask-point
 │   ├── core/
-│   │   ├── pdf_processor.py   # Render PDF/ảnh, trích xuất text_blocks chuẩn hóa & kiểm tra text layer
-│   │   ├── layout_analyzer.py # Bước 2: VLM phát hiện đối tượng & ghép surrounding_context
-│   │   ├── visual_grounding.py# Bước 3 & 4: Cắt box/điểm/vùng khoanh chọn & phân tích gắn ngữ cảnh
-│   │   ├── vlm_client.py      # Client VLM đa phương thức cho chart/map/image + safe_parse_json
-│   │   └── prompts/           # Quản lý tập trung System Prompt & Prompt theo 3 loại đối tượng
+│   │   ├── pdf_processor.py   # Render PDF/ảnh, tách text_blocks 0..1000, hỗ trợ inline/vector graphics
+│   │   ├── layout_analyzer.py # Phát hiện vùng trực quan & trích xuất surrounding_context nhân quả
+│   │   ├── visual_grounding.py# Xử lý Box/Điểm/Khoanh vùng & trả đầy đủ tọa độ vùng ảnh
+│   │   ├── vlm_client.py      # Client tách vai trò primary vs benchmark + safe_parse_json 4 lớp
+│   │   └── prompts/           # Prompt đồng nhất schema cho system, chart, map, image, context_linking
 │   │       ├── system_analyst.txt
 │   │       ├── chart_analysis.txt
 │   │       ├── map_analysis.txt
 │   │       ├── image_analysis.txt
+│   │       ├── context_linking.txt
 │   │       ├── layout_detection.txt
-│   │       ├── chart_extraction.txt
-│   │       └── context_linking.txt
+│   │       └── chart_extraction.txt
 │   ├── schemas/
 │   │   └── models.py          # Pydantic schemas (VisualAnalysisResult, ExtremesSummary, ...)
 │   └── web/
-│       ├── templates/
-│       │   └── index.html     # Giao diện Split-Screen 4 khối kết quả + chế độ khoanh vùng + JSON gốc
+│       ├── templates/index.html
 │       └── static/
 │           ├── css/style.css
 │           └── js/viewer.js
 │
-├── experiments/               # Mã nguồn thực nghiệm & đánh giá cho khóa luận
-│   ├── benchmark_vlms.py      # Batch benchmark & Ablation (with_context vs image_only), xuất CSV/JSON
-│   └── metrics.py             # IoU, Detection F1, Max/Min Relaxed Acc, ROUGE-L, Token F1, Checklist, Judge
+├── experiments/
+│   ├── prepare_finetune_data.py # Tạo train.jsonl / val.jsonl (qwen_vl & sharegpt) cho LoRA/QLoRA
+│   ├── benchmark_vlms.py        # So sánh 3 cấu hình trên JSON/JSONL & xuất experiments/results/
+│   └── metrics.py               # Max/Min RA@5%, ROUGE-L, Token-F1, Keyword/Rule fallback, Gemini Judge
 │
-├── docs/                      # Tài liệu đặc tả kiến trúc & phân loại biểu đồ
+├── docs/
 │   ├── architecture.md
 │   └── chart_taxonomy.md
 │
@@ -76,50 +81,66 @@ project_do_an_tot_nghiep/
 
 ---
 
-## 3. Hướng dẫn cài đặt và khởi chạy Web Demo
+## 3. Cài đặt & Khởi chạy Web Demo
 
-### Bước 1: Clone repository & cài thư viện
 ```bash
 git clone https://github.com/TDVQLong/project_do_an_tot_nghiep.git
 cd project_do_an_tot_nghiep
 pip install -r requirements.txt
-```
-
-### Bước 2: Cấu hình API Key
-Sao chép `.env.example` thành `.env` và điền OpenRouter API key của bạn:
-```bash
 cp .env.example .env
 ```
+
+Cấu hình `.env` cho 2 vai trò:
 ```env
+# 1. Model chính của hệ thống (1B-3B + tùy chọn LoRA adapter)
+PRIMARY_VLM_MODEL=Qwen/Qwen2.5-VL-3B-Instruct
+PRIMARY_VLM_LORA_ADAPTER=
+PRIMARY_VLM_API_URL=http://127.0.0.1:8001/v1/chat/completions
+
+# 2. Model đối chứng Benchmark (chỉ dùng trong experiments/)
+BENCHMARK_GEMINI_MODEL=gemini-2.5-flash
+BENCHMARK_API_URL=https://openrouter.ai/api/v1/chat/completions
 OPENROUTER_API_KEY=your_openrouter_api_key_here
-DEFAULT_VLM_MODEL=google/gemini-3.5-flash-lite
 ```
 
-### Bước 3: Khởi chạy server
+Khởi chạy server web (từ thư mục gốc):
 ```bash
 python -m app.main
 ```
-Mở trình duyệt tại: **http://127.0.0.1:8000**
+Mở trình duyệt tại: **http://127.0.0.1:8000** *(hoặc nhấp đúp `scripts/run_web.bat` trên Windows)*.
 
 ---
 
-## 4. Hướng dẫn chạy Thực nghiệm (Batch Benchmark & Ablation Study)
+## 4. Chuẩn bị dữ liệu Fine-tune & Chạy Benchmark 3 cấu hình
 
+### Chuẩn bị dữ liệu LoRA / QLoRA (`train.jsonl` & `val.jsonl`)
 ```bash
-# Chạy thực nghiệm so sánh nhiều VLM theo 3 loại (chart, map, image) & đối chiếu with_context vs image_only
-python -m experiments.benchmark_vlms \
-  --dataset path/to/eval_dataset.json \
-  --models google/gemini-3.5-flash-lite openai/gpt-4o-mini qwen/qwen3.8-flash \
-  --output-dir outputs/benchmark
+# Định dạng Qwen2.5-VL-3B (TRL / Unsloth / MS-Swift)
+python -m experiments.prepare_finetune_data \
+  --input path/to/raw_dataset.jsonl \
+  --output-dir experiments/results/finetune_qwen25vl \
+  --format qwen_vl \
+  --val-ratio 0.2 \
+  --no-context-aug-ratio 0.15
 
-# Bật thêm đánh giá LLM-as-a-Judge
-python -m experiments.benchmark_vlms --dataset path/to/eval_dataset.json --use-llm-judge
-
-# Chạy kiểm tra pipeline không gọi API thật (dry-run)
-python -m experiments.benchmark_vlms --dataset path/to/eval_dataset.json --dry-run
+# Định dạng ShareGPT (InternVL2.5-2B / LLaMA-Factory)
+python -m experiments.prepare_finetune_data \
+  --input path/to/raw_dataset.json \
+  --output-dir experiments/results/finetune_internvl \
+  --format sharegpt
 ```
 
-Kết quả được in bảng tổng hợp kèm mức cải thiện `Δ (with_context - image_only)` ra console và xuất vào `outputs/benchmark/` gồm: `summary_table.csv`, `summary_table.json` và `detailed_results.json`.
+### Đánh giá 3 cấu hình (`Small VLM no-ctx` vs `Small VLM with-ctx` vs `Gemini Flash Benchmark`)
+```bash
+# Chạy thực nghiệm trên dataset JSON hoặc JSONL -> xuất bảng console + experiments/results/
+python -m experiments.benchmark_vlms --dataset path/to/eval_dataset.jsonl
+
+# Chỉ dùng rule/keyword/overlap fallback (không gọi LLM judge)
+python -m experiments.benchmark_vlms --dataset path/to/eval_dataset.jsonl --no-judge
+
+# Chạy kiểm thử pipeline offline (không tốn API token)
+python -m experiments.benchmark_vlms --dataset path/to/eval_dataset.jsonl --dry-run
+```
 
 ---
 

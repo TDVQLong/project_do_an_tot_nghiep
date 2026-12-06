@@ -12,7 +12,16 @@ from app.schemas.models import normalize_visual_category
 LAYOUT_PROMPT_PATH = PROMPTS_DIR / "layout_detection.txt"
 
 _CAPTION_PATTERN = re.compile(
-    r"^(hình|biểu đồ|bieu do|sơ đồ|so do|bản đồ|ban do|bảng|bang|figure|fig\.|chart|map|diagram|cách\s+\d+)\b",
+    r"^(hình|hinh|biểu đồ|bieu do|sơ đồ|so do|bản đồ|ban do|bảng|bang|figure|fig\.|chart|map|diagram|cách\s+\d+)\b",
+    re.IGNORECASE,
+)
+
+_CAUSAL_OR_REF_PATTERN = re.compile(
+    r"\b(nguyên nhân|nguyen nhan|lý do|ly do|bởi vì|boi vi|nhờ|nho|do đó|do do|dẫn đến|dan den|"
+    r"nhận định|nhan dinh|kết luận|ket luan|đánh giá|danh gia|phân tích|phan tich|xu hướng|xu huong|"
+    r"cao nhất|cao nhat|thấp nhất|thap nhat|tăng mạnh|tang manh|giảm mạnh|giam manh|"
+    r"hình\s*\d+|hinh\s*\d+|biểu đồ\s*\d*|bieu do\s*\d*|bản đồ|ban do|sơ đồ|so do|"
+    r"figure\s*\d+|fig\.\s*\d+|chart\s*\d*|because|due to|driven by|reason)\b",
     re.IGNORECASE,
 )
 
@@ -67,16 +76,18 @@ def extract_surrounding_context(
     box_2d: Sequence[int],
     prev_page_text: str = "",
     next_page_text: str = "",
-    max_paragraphs: int = 4,
+    max_paragraphs: int = 5,
 ) -> Dict[str, Any]:
-    """Extract caption and nearby paragraphs spatially linked to a detected visual region."""
+    """Extract caption and nearby/causal paragraphs spatially linked to a detected visual region."""
     target_box = _clamp_box(box_2d)
     text_blocks: List[Dict[str, Any]] = page_data.get("text_blocks") or []
     page_text = (page_data.get("text") or "").strip()
     has_text_layer = bool(page_data.get("has_text_layer", bool(page_text)))
 
     caption = ""
+    caption_box: Optional[List[int]] = None
     nearby_paragraphs: List[str] = []
+    context_blocks: List[Dict[str, Any]] = []
     warning = page_data.get("text_layer_warning")
 
     if text_blocks:
@@ -94,8 +105,8 @@ def extract_surrounding_context(
             hoverlap = _horizontal_overlap_ratio(blk["box_2d"], target_box)
             txt = blk["text"]
             is_pattern_match = bool(_CAPTION_PATTERN.match(txt))
-            if is_pattern_match and vdist <= 160:
-                score = vdist - (40 if hoverlap > 0.2 else 0)
+            if is_pattern_match and vdist <= 180:
+                score = vdist - (50 if hoverlap > 0.2 else 0)
                 if score < best_caption_score:
                     best_caption_score = score
                     best_caption_idx = idx
@@ -105,29 +116,48 @@ def extract_surrounding_context(
 
         if best_caption_idx is not None:
             caption = candidate_blocks[best_caption_idx]["text"]
+            caption_box = list(candidate_blocks[best_caption_idx]["box_2d"])
+            context_blocks.append(
+                {
+                    "role": "caption",
+                    "box_2d": caption_box,
+                    "text": caption,
+                }
+            )
 
-        # 2. Collect nearby paragraphs within vertical neighborhood around the region
+        # 2. Score remaining blocks by spatial proximity + bonus for causal/reference explanations ("tại sao")
         scored_blocks = []
         for idx, blk in enumerate(candidate_blocks):
             if idx == best_caption_idx:
                 continue
             vdist = _vertical_distance(blk["box_2d"], target_box)
-            scored_blocks.append((vdist, idx, blk["text"]))
+            is_causal_or_ref = bool(_CAUSAL_OR_REF_PATTERN.search(blk["text"]))
+            effective_dist = max(0, vdist - (160 if is_causal_or_ref else 0))
+            scored_blocks.append((effective_dist, vdist, idx, is_causal_or_ref, blk))
 
-        near_blocks = [item for item in scored_blocks if item[0] <= 360]
+        near_blocks = [item for item in scored_blocks if item[1] <= 450 or item[3]]
         if not near_blocks:
             near_blocks = sorted(scored_blocks, key=lambda x: x[0])[:max_paragraphs]
         else:
             near_blocks = sorted(near_blocks, key=lambda x: x[0])[:max_paragraphs]
 
         # Restore natural top-to-bottom reading order
-        near_blocks.sort(key=lambda x: x[1])
-        nearby_paragraphs = [item[2] for item in near_blocks]
+        near_blocks.sort(key=lambda x: x[2])
+        for _, _, _, is_causal_or_ref, blk in near_blocks:
+            nearby_paragraphs.append(blk["text"])
+            context_blocks.append(
+                {
+                    "role": "causal_or_reference" if is_causal_or_ref else "nearby_paragraph",
+                    "box_2d": list(blk["box_2d"]),
+                    "text": blk["text"],
+                }
+            )
 
     elif page_text:
-        # Fallback when plain text exists without block coordinates
         paragraphs = [p.strip() for p in re.split(r"\n\s*\n", page_text) if p.strip()]
         nearby_paragraphs = paragraphs[:max_paragraphs]
+        for para in nearby_paragraphs:
+            context_blocks.append({"role": "nearby_paragraph", "box_2d": None, "text": para})
 
     # Build combined context string ready for VLM consumption
     context_sections: List[str] = []
@@ -135,7 +165,7 @@ def extract_surrounding_context(
         context_sections.append(f"[Caption / Tiêu đề trực tiếp]: {caption}")
     if nearby_paragraphs:
         joined = "\n".join(nearby_paragraphs)
-        context_sections.append(f"[Đoạn văn bản lân cận trên Trang {page_data.get('page_num', 1)}]:\n{joined}")
+        context_sections.append(f"[Đoạn văn bản lân cận & dẫn chiếu trên Trang {page_data.get('page_num', 1)}]:\n{joined}")
     if prev_page_text.strip():
         snippet_prev = prev_page_text.strip()[-900:]
         context_sections.append(f"[Ngữ cảnh cuối trang trước]:\n{snippet_prev}")
@@ -147,8 +177,11 @@ def extract_surrounding_context(
         warning = warning or NO_TEXT_LAYER_WARNING
 
     return {
+        "page_num": page_data.get("page_num", 1),
         "caption": caption,
+        "caption_box": caption_box,
         "nearby_paragraphs": nearby_paragraphs,
+        "context_blocks": context_blocks,
         "combined_context": "\n\n".join(context_sections),
         "has_text_layer": has_text_layer,
         "warning": warning,

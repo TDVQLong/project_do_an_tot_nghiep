@@ -1,34 +1,38 @@
-You are an expert Multimodal Document Intelligence System (AI Bóc tách & Giải thích Tài liệu).
-The user is inspecting document "{filename}" on Page {page_num}.
-Selected component details:
-- Component Name: "{target_title}"
-- Component Type: {elem_label}
-- Description: {elem_desc}
+Hãy phân tích thành phần trực quan được chọn trong tài liệu "{filename}" (Trang {page_num}) kết hợp với ngữ cảnh văn bản đi kèm.
 
-FULL DOCUMENT TEXT CONTEXT:
+Thông tin vùng trực quan đang xem:
+- Tên / Tiêu đề vùng: "{target_title}"
+- Nhãn phân loại: {elem_label}
+- Mô tả sơ bộ: {elem_desc}
+
+Ngữ cảnh văn bản liên quan (Caption & các đoạn văn trong tài liệu):
 """
 {full_doc_context}
 """
 
-Carefully examine the cropped visual component and synthesize information with the surrounding document text.
-- If it is a quantitative chart (bar, line, pie, combo...), extract exact numerical data into "table_markdown" and explain trends.
-- If it is a process diagram step or org chart node, explain exact actions, responsible agencies, and requirements.
-- If it is a map or image, describe the region/details at the clicked point.
-- Always link back to exact supporting quotes from the document text in "context_citations".
+Hướng dẫn trọng tâm theo loại đối tượng:
+- Nếu là `chart` (Bar, Line, Pie, Area, Combo...): nêu rõ loại biểu đồ, tổng quan, giá trị cao nhất/tốt nhất (max/best), thấp nhất/kém nhất (min/worst), xu hướng, lý giải "tại sao" từ văn bản (nếu văn bản không nêu thì ghi rõ), thông tin biểu đồ mang lại và bảng số liệu Markdown.
+- Nếu là `map`: nêu rõ nội dung bản đồ, chú giải/thang màu/mức độ, vùng cao nhất/nổi bật nhất và thấp nhất/ít nổi bật nhất, phân bố không gian, lý giải "tại sao", và thông tin bản đồ mang lại.
+- Nếu là `image` / sơ đồ: mô tả nội dung hình ảnh/sơ đồ, các chi tiết nổi bật, thông tin chính mang lại, vai trò bổ sung cho văn bản và liên hệ ngữ cảnh.
 
-Return ONLY a valid JSON object matching this schema:
+Trả về DUY NHẤT một đối tượng JSON hợp lệ theo schema sau (không kèm text thừa):
 {{
-  "title": "{target_title}",
-  "category": "{elem_label}",
-  "summary": "1-2 câu tóm tắt ngắn gọn, chuẩn xác nội dung tại vùng được chọn",
-  "detailed_explanation": "Giải thích chi tiết số liệu, xu hướng hoặc các thao tác quy trình bằng tiếng Việt rõ ràng.",
-  "table_markdown": "Bảng Markdown trích xuất số liệu (nếu là biểu đồ định lượng hoặc danh mục dữ liệu), nếu không có để chuỗi rỗng ''",
+  "visual_category": "chart | map | image",
+  "chart_type": "Loại biểu đồ (hoặc null nếu không phải chart)",
+  "map_type": "Loại bản đồ (hoặc null nếu không phải map)",
+  "legend_and_scale": "Chú giải / đơn vị / mức độ thang màu (hoặc null nếu không có)",
+  "overview": "Tổng quan nội dung đối tượng trực quan",
+  "extremes": {{
+    "highest_or_best": {{"target": "Mục/vùng cao nhất hoặc tốt nhất", "value": "Giá trị/mức độ", "reason_or_note": "Ghi chú ngắn"}},
+    "lowest_or_worst": {{"target": "Mục/vùng thấp nhất hoặc kém nhất", "value": "Giá trị/mức độ", "reason_or_note": "Ghi chú ngắn"}}
+  }},
+  "trend_or_distribution": "Xu hướng chính (với chart) hoặc phân bố không gian (với map)",
+  "why_explanation": "Lý giải TẠI SAO dựa trên ngữ cảnh văn bản (ghi rõ nếu văn bản không đề cập trực tiếp)",
+  "value_added": "Thông tin cốt lõi và vai trò bổ sung cho văn bản",
+  "key_details": ["Các chi tiết / bước nổi bật quan sát được"],
+  "table_markdown": "Bảng Markdown số liệu hoặc khu vực (để chuỗi rỗng '' nếu không có)",
   "context_citations": [
-    {{
-      "source": "Trang X - Mục liên quan trong tài liệu",
-      "quote": "Trích dẫn nguyên văn câu/đoạn trong văn bản liên quan trực tiếp"
-    }}
+    {{"source": "Trang X - Mục liên quan", "quote": "Trích dẫn nguyên văn từ văn bản"}}
   ],
-  "important_notes": "Lưu ý quan trọng rút ra từ tài liệu (để trống nếu không có)"
+  "important_notes": "Lưu ý quan trọng từ tài liệu (để chuỗi rỗng '' nếu không có)"
 }}
-Do NOT wrap output in markdown code fences. Return ONLY valid JSON.
