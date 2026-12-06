@@ -16,8 +16,13 @@ if not exist ".env" (
     exit /b 1
 )
 
+set "PYTHON_BIN=python"
+if exist "%LOCALAPPDATA%\Programs\Python\Python39-32\python.exe" (
+    set "PYTHON_BIN=%LOCALAPPDATA%\Programs\Python\Python39-32\python.exe"
+)
+
 echo [*] Dang khoi dong server tai http://127.0.0.1:8000 ...
 start "" "http://127.0.0.1:8000"
-python -m app.main
+"%PYTHON_BIN%" -m app.main
 
 pause

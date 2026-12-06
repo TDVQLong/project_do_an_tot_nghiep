@@ -358,7 +358,7 @@ def evaluate_sample(
     visual_category: str,
     surrounding_context: str = "",
     use_llm_judge: bool = False,
-    judge_model: str = "google/gemini-2.5-flash",
+    judge_model: str = "google/gemini-3.5-flash-lite",
     api_key: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Compute complete metric bundle for a single sample prediction."""

@@ -183,6 +183,18 @@ def detect_page_layout(
         temperature=0.1,
         allow_fallback=True,
     )
+    if isinstance(elements, dict):
+        if elements.get("parse_error"):
+            return []
+        for wrapper_key in ("elements", "items", "objects", "charts", "detections", "results"):
+            if isinstance(elements.get(wrapper_key), list):
+                elements = elements[wrapper_key]
+                break
+        else:
+            if "box_2d" in elements:
+                elements = [elements]
+            else:
+                return []
     if not isinstance(elements, list):
         return []
 

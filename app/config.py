@@ -36,7 +36,7 @@ except ImportError:
 
 OPENROUTER_API_KEY: str = os.getenv("OPENROUTER_API_KEY", "").strip()
 OPENROUTER_API_URL: str = "https://openrouter.ai/api/v1/chat/completions"
-DEFAULT_VLM_MODEL: str = os.getenv("DEFAULT_VLM_MODEL", "google/gemini-2.5-flash").strip()
+DEFAULT_VLM_MODEL: str = os.getenv("DEFAULT_VLM_MODEL", "google/gemini-3.5-flash-lite").strip()
 APP_HOST: str = os.getenv("APP_HOST", "127.0.0.1").strip()
 APP_PORT: int = int(os.getenv("APP_PORT", "8000"))
 PDF_RENDER_DPI: int = int(os.getenv("PDF_RENDER_DPI", "150"))

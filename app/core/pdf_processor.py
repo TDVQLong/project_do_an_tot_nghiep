@@ -91,9 +91,13 @@ def extract_pages_from_bytes(
                 img_bytes = img_buf.getvalue()
                 img_b64 = base64.b64encode(img_bytes).decode("utf-8")
 
+                has_images = len(page.get_images(full=True)) > 0 or len(page.get_image_info()) > 0
+                has_xobjects = len(page.get_xobjects()) > 0
+                has_vector_graphics = len(page.get_drawings()) >= 8
                 has_graphics = (
-                    len(page.get_images()) > 0
-                    or (len(text) < 1200 and len(page.get_drawings()) > 0)
+                    has_images
+                    or has_xobjects
+                    or has_vector_graphics
                     or not has_text_layer
                     or total_pages == 1
                 )

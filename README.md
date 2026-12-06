@@ -92,7 +92,7 @@ cp .env.example .env
 ```
 ```env
 OPENROUTER_API_KEY=your_openrouter_api_key_here
-DEFAULT_VLM_MODEL=google/gemini-2.5-flash
+DEFAULT_VLM_MODEL=google/gemini-3.5-flash-lite
 ```
 
 ### Bước 3: Khởi chạy server
@@ -109,7 +109,7 @@ Mở trình duyệt tại: **http://127.0.0.1:8000**
 # Chạy thực nghiệm so sánh nhiều VLM theo 3 loại (chart, map, image) & đối chiếu with_context vs image_only
 python -m experiments.benchmark_vlms \
   --dataset path/to/eval_dataset.json \
-  --models google/gemini-2.5-flash openai/gpt-4o-mini qwen/qwen2.5-vl-72b-instruct \
+  --models google/gemini-3.5-flash-lite openai/gpt-4o-mini qwen/qwen3.8-flash \
   --output-dir outputs/benchmark
 
 # Bật thêm đánh giá LLM-as-a-Judge

@@ -51,9 +51,9 @@ from experiments.metrics import (
 )
 
 DEFAULT_MODELS: List[str] = [
-    "google/gemini-2.5-flash",
+    "google/gemini-3.5-flash-lite",
     "openai/gpt-4o-mini",
-    "qwen/qwen2.5-vl-72b-instruct",
+    "qwen/qwen3.8-flash",
 ]
 
 CSV_COLUMNS: List[str] = [
@@ -241,7 +241,7 @@ def run_batch_multimodal_benchmark(
     categories: Optional[List[str]] = None,
     ablation: str = "both",
     use_llm_judge: bool = False,
-    judge_model: str = "google/gemini-2.5-flash",
+    judge_model: str = "google/gemini-3.5-flash-lite",
     api_key: Optional[str] = None,
     dry_run: bool = False,
 ) -> Dict[str, Any]:
@@ -405,7 +405,7 @@ def main() -> None:
         help="Output directory for CSV/JSON benchmark reports",
     )
     parser.add_argument("--use-llm-judge", action="store_true", help="Enable optional LLM-as-a-Judge scoring")
-    parser.add_argument("--judge-model", default="google/gemini-2.5-flash", help="Judge model ID")
+    parser.add_argument("--judge-model", default="google/gemini-3.5-flash-lite", help="Judge model ID")
     parser.add_argument("--api-key", default=None, help="Optional OpenRouter API key override")
     parser.add_argument("--dry-run", action="store_true", help="Run pipeline verification with deterministic mocks")
     args = parser.parse_args()
