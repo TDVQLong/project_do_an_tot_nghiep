@@ -54,6 +54,93 @@ def _extract_normalized_text_blocks(page: "fitz.Page") -> List[Dict[str, Any]]:
     return blocks
 
 
+def _merge_boxes(boxes: List[List[int]], pad: int = 12) -> List[List[int]]:
+    """Merge overlapping or tightly adjacent [ymin, xmin, ymax, xmax] boxes."""
+    merged: List[List[int]] = []
+    for box in sorted(boxes, key=lambda b: (b[0], b[1])):
+        y1, x1, y2, x2 = box
+        did_merge = False
+        for m in merged:
+            my1, mx1, my2, mx2 = m
+            if not (x2 + pad < mx1 or x1 - pad > mx2 or y2 + pad < my1 or y1 - pad > my2):
+                m[0] = min(my1, y1)
+                m[1] = min(mx1, x1)
+                m[2] = max(my2, y2)
+                m[3] = max(mx2, x2)
+                did_merge = True
+                break
+        if not did_merge:
+            merged.append([y1, x1, y2, x2])
+    return merged
+
+
+def _extract_native_visual_boxes(page: "fitz.Page") -> List[Dict[str, Any]]:
+    """Extract pixel-exact [ymin, xmin, ymax, xmax] (0..1000) boxes for embedded images & vector charts."""
+    rect = page.rect
+    page_w = float(rect.width) if rect.width > 0 else 1.0
+    page_h = float(rect.height) if rect.height > 0 else 1.0
+
+    def _to_norm(x0: float, y0: float, x1: float, y1: float) -> List[int]:
+        ymin = max(0, min(1000, int(round(y0 * 1000.0 / page_h))))
+        xmin = max(0, min(1000, int(round(x0 * 1000.0 / page_w))))
+        ymax = max(0, min(1000, int(round(y1 * 1000.0 / page_h))))
+        xmax = max(0, min(1000, int(round(x1 * 1000.0 / page_w))))
+        return [min(ymin, ymax), min(xmin, xmax), max(ymin, ymax), max(xmin, xmax)]
+
+    img_boxes: List[List[int]] = []
+    for info in page.get_image_info():
+        bbox = info.get("bbox")
+        if not bbox or len(bbox) != 4:
+            continue
+        box = _to_norm(bbox[0], bbox[1], bbox[2], bbox[3])
+        bw, bh = box[3] - box[1], box[2] - box[0]
+        # Ignore tiny icons/bullets and full-page background scans (>95% both axes)
+        if bw < 80 or bh < 60:
+            continue
+        if bw > 950 and bh > 950:
+            continue
+        img_boxes.append(box)
+
+    merged_imgs = _merge_boxes(img_boxes, pad=8)
+    visual_boxes: List[Dict[str, Any]] = [
+        {"box_2d": box, "source": "pdf_image"} for box in merged_imgs
+    ]
+
+    # Detect vector-drawn chart clusters when no embedded image covers the drawing area
+    drawings = page.get_drawings()
+    if len(drawings) >= 8:
+        vec_boxes: List[List[int]] = []
+        for drw in drawings:
+            r = drw.get("rect")
+            if not r:
+                continue
+            box = _to_norm(r.x0, r.y0, r.x1, r.y1)
+            bw, bh = box[3] - box[1], box[2] - box[0]
+            if (bw > 930 and bh > 930) or (bw < 3 and bh < 3):
+                continue
+            vec_boxes.append(box)
+
+        for cluster in _merge_boxes(vec_boxes, pad=30):
+            bw, bh = cluster[3] - cluster[1], cluster[2] - cluster[0]
+            if bw < 160 or bh < 110:
+                continue
+            # Skip if already covered by an embedded image box
+            overlaps_img = any(
+                not (
+                    cluster[3] < ib[1]
+                    or cluster[1] > ib[3]
+                    or cluster[2] < ib[0]
+                    or cluster[0] > ib[2]
+                )
+                for ib in merged_imgs
+            )
+            if not overlaps_img:
+                visual_boxes.append({"box_2d": cluster, "source": "pdf_vector"})
+
+    visual_boxes.sort(key=lambda item: (item["box_2d"][0], item["box_2d"][1]))
+    return visual_boxes
+
+
 def extract_pages_from_bytes(
     content: bytes,
     filename: str,
@@ -91,11 +178,13 @@ def extract_pages_from_bytes(
                 img_bytes = img_buf.getvalue()
                 img_b64 = base64.b64encode(img_bytes).decode("utf-8")
 
+                native_visual_boxes = _extract_native_visual_boxes(page)
                 has_images = len(page.get_images(full=True)) > 0 or len(page.get_image_info()) > 0
                 has_xobjects = len(page.get_xobjects()) > 0
                 has_vector_graphics = len(page.get_drawings()) >= 8
                 has_graphics = (
-                    has_images
+                    len(native_visual_boxes) > 0
+                    or has_images
                     or has_xobjects
                     or has_vector_graphics
                     or not has_text_layer
@@ -114,6 +203,8 @@ def extract_pages_from_bytes(
                         "img_bytes": img_bytes,
                         "img_b64": img_b64,
                         "has_graphics": has_graphics,
+                        "native_visual_boxes": native_visual_boxes,
+                        "is_single_image": False,
                     }
                 )
         finally:
@@ -143,6 +234,8 @@ def extract_pages_from_bytes(
                 "img_bytes": img_bytes,
                 "img_b64": img_b64,
                 "has_graphics": True,
+                "native_visual_boxes": [],
+                "is_single_image": True,
             }
         )
 

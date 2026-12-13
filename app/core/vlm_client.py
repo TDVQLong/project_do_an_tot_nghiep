@@ -11,8 +11,13 @@
    - Never used as the default model for the main production/demo application
 """
 
+import http.client
 import json
 import re
+import socket
+import ssl
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Tuple
@@ -387,31 +392,90 @@ def normalize_visual_analysis(
     )
 
 
+_TRANSIENT_HTTP_CODES = {408, 429, 500, 502, 503, 504}
+
+
 def _post_openai_compatible_chat(
     messages: List[Dict[str, Any]],
     runtime_cfg: Dict[str, Any],
     temperature: float = 0.1,
     timeout: int = 90,
+    max_retries: int = 3,
 ) -> str:
     payload: Dict[str, Any] = {
         "model": runtime_cfg["effective_model"],
         "messages": messages,
         "temperature": temperature,
     }
-    headers: Dict[str, str] = {"Content-Type": "application/json"}
+    api_url = runtime_cfg["api_url"]
+    headers: Dict[str, str] = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": "InteractiveDocumentAI/1.0 (Python)",
+        "Connection": "close",
+    }
+    if "openrouter.ai" in api_url.lower():
+        headers["HTTP-Referer"] = "http://127.0.0.1:8000"
+        headers["X-Title"] = "Interactive Document AI"
+
     api_key = runtime_cfg.get("api_key", "")
     if api_key and api_key != "local-no-key":
         headers["Authorization"] = f"Bearer {api_key}"
 
-    req = urllib.request.Request(
-        runtime_cfg["api_url"],
-        data=json.dumps(payload).encode("utf-8"),
-        headers=headers,
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+    body_bytes = json.dumps(payload).encode("utf-8")
+    last_exc: Optional[Exception] = None
 
-    return (data["choices"][0]["message"].get("content") or "").strip()
+    for attempt in range(max_retries + 1):
+        req = urllib.request.Request(
+            api_url,
+            data=body_bytes,
+            headers=headers,
+            method="POST",
+        )
+        t0 = time.time()
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw_body = resp.read().decode("utf-8")
+            print(
+                f"[VLM] {runtime_cfg['effective_model']} OK in {time.time() - t0:.1f}s",
+                flush=True,
+            )
+            data = json.loads(raw_body)
+            if isinstance(data, dict) and data.get("error") and not data.get("choices"):
+                err_info = data["error"]
+                err_msg = err_info.get("message") if isinstance(err_info, dict) else str(err_info)
+                raise RuntimeError(f"Lỗi phản hồi từ VLM API: {err_msg}")
+            return (data["choices"][0]["message"].get("content") or "").strip()
+        except urllib.error.HTTPError as exc:
+            last_exc = exc
+            if exc.code in _TRANSIENT_HTTP_CODES and attempt < max_retries:
+                time.sleep(1.5 * (2 ** attempt))
+                continue
+            raise
+        except (TimeoutError, socket.timeout) as exc:
+            # Do not retry long read timeouts 3x (prevents multi-minute UI hangs)
+            print(f"[VLM] Timeout after {time.time() - t0:.1f}s: {exc}", flush=True)
+            raise
+        except (
+            urllib.error.URLError,
+            http.client.HTTPException,
+            ConnectionResetError,
+            ConnectionAbortedError,
+            BrokenPipeError,
+            ssl.SSLError,
+        ) as exc:
+            last_exc = exc
+            if isinstance(getattr(exc, "reason", None), (TimeoutError, socket.timeout)):
+                print(f"[VLM] Timeout after {time.time() - t0:.1f}s: {exc}", flush=True)
+                raise
+            if attempt < max_retries:
+                time.sleep(1.5 * (2 ** attempt))
+                continue
+            raise
+
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError("Không thể gọi VLM API sau nhiều lần thử lại.")
 
 
 def call_vlm_chat(

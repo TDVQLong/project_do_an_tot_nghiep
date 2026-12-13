@@ -26,6 +26,102 @@ _CAUSAL_OR_REF_PATTERN = re.compile(
 )
 
 
+_MAP_HINT_RE = re.compile(
+    r"\b(bản đồ|ban do|map|choropleth|phân bố không gian|địa lý|khu vực|tỉnh thành|mật độ)\b",
+    re.IGNORECASE,
+)
+_CHART_TYPE_HINTS = (
+    (re.compile(r"\b(grouped\s*bar|cột\s*ghép|cot\s*ghep)\b", re.IGNORECASE), "grouped_bar_chart", "Grouped Bar Chart"),
+    (re.compile(r"\b(stacked\s*bar|cột\s*chồng|cot\s*chong)\b", re.IGNORECASE), "stacked_bar_chart", "Stacked Bar Chart"),
+    (re.compile(r"\b(bar\s*chart|biểu đồ cột|bieu do cot)\b", re.IGNORECASE), "bar_chart", "Bar Chart"),
+    (re.compile(r"\b(line\s*chart|biểu đồ đường|bieu do duong|biến động|bien dong)\b", re.IGNORECASE), "line_chart", "Line Chart"),
+    (re.compile(r"\b(pie\s*chart|donut|biểu đồ tròn|bieu do tron|tỷ trọng|ty trong|cơ cấu|co cau)\b", re.IGNORECASE), "pie_chart", "Pie Chart"),
+    (re.compile(r"\b(area\s*chart|biểu đồ miền|bieu do mien)\b", re.IGNORECASE), "area_chart", "Area Chart"),
+    (re.compile(r"\b(scatter|phân tán|phan tan)\b", re.IGNORECASE), "scatter_plot", "Scatter Plot"),
+    (re.compile(r"\b(biểu đồ|bieu do|chart|tăng trưởng|tang truong|doanh thu|thống kê|thong ke)\b", re.IGNORECASE), "chart", "Chart"),
+)
+_DIAGRAM_HINT_RE = re.compile(
+    r"\b(sơ đồ|so do|quy trình|quy trinh|kiến trúc|kien truc|diagram|flowchart|hướng dẫn|huong dan|con dấu|chữ ký)\b",
+    re.IGNORECASE,
+)
+
+
+def _infer_metadata_from_context(
+    context_info: Dict[str, Any],
+    page_num: int,
+    idx: int,
+    source: str,
+) -> Dict[str, Any]:
+    """Infer visual_category, label, chart_type, and title from caption & nearby paragraphs."""
+    caption = (context_info.get("caption") or "").strip()
+    nearby = " ".join(context_info.get("nearby_paragraphs") or [])
+    probe_primary = caption or nearby[:260]
+    probe_all = f"{caption} {nearby[:320]}".strip()
+
+    visual_cat = "image"
+    label = "diagram" if _DIAGRAM_HINT_RE.search(probe_all) else "image"
+    chart_type: Optional[str] = None
+
+    if _MAP_HINT_RE.search(probe_primary):
+        visual_cat = "map"
+        label = "map"
+    else:
+        for pat, lbl, ctype in _CHART_TYPE_HINTS:
+            if pat.search(probe_primary):
+                visual_cat = "chart"
+                label = lbl
+                chart_type = ctype
+                break
+        if visual_cat == "image" and not _DIAGRAM_HINT_RE.search(probe_primary):
+            if _MAP_HINT_RE.search(probe_all):
+                visual_cat = "map"
+                label = "map"
+            else:
+                for pat, lbl, ctype in _CHART_TYPE_HINTS:
+                    if pat.search(probe_all):
+                        visual_cat = "chart"
+                        label = lbl
+                        chart_type = ctype
+                        break
+
+    title = caption[:120] if caption else f"Thành phần trực quan #{idx} (Trang {page_num})"
+    if source == "pdf_vector" and visual_cat == "image" and not _DIAGRAM_HINT_RE.search(probe_all):
+        visual_cat = "chart"
+        label = "chart"
+        chart_type = chart_type or "Chart"
+
+    desc = (
+        f"Phát hiện chính xác từ cấu trúc PDF ({'ảnh nhúng' if source == 'pdf_image' else 'đồ họa vector'}). "
+        "Bấm trực tiếp để VLM phân tích chi tiết kèm ngữ cảnh xung quanh."
+    )
+    return {
+        "type": "freeform" if visual_cat == "map" else "box",
+        "label": label,
+        "chart_type": chart_type,
+        "visual_category": visual_cat,
+        "title": title,
+        "description": desc,
+    }
+
+
+def _normalize_vlm_box(box: Sequence[Any]) -> Optional[List[int]]:
+    """Clamp VLM bounding box and reject tiny degenerate boxes; rescale 0..100 boxes to 0..1000."""
+    if not isinstance(box, (list, tuple)) or len(box) != 4:
+        return None
+    try:
+        raw_vals = [float(v) for v in box]
+    except (TypeError, ValueError):
+        return None
+    # Some 1B-3B VLMs output percentage coordinates (0..100) instead of 0..1000
+    if max(raw_vals) <= 100.0 and min(raw_vals) >= 0.0 and (max(raw_vals) - min(raw_vals)) >= 8.0:
+        raw_vals = [v * 10.0 for v in raw_vals]
+    clamped = _clamp_box(raw_vals)
+    bw, bh = clamped[3] - clamped[1], clamped[2] - clamped[0]
+    if bw < 60 or bh < 60:
+        return None
+    return clamped
+
+
 def _clamp_box(box: Sequence[Any]) -> List[int]:
     """Clamp [ymin, xmin, ymax, xmax] to valid normalized integers in 0..1000."""
     if not isinstance(box, (list, tuple)) or len(box) != 4:
@@ -235,6 +331,9 @@ def detect_page_layout(
     for idx, raw_elem in enumerate(elements, start=1):
         if not isinstance(raw_elem, dict):
             continue
+        norm_box = _normalize_vlm_box(raw_elem.get("box_2d"))
+        if norm_box is None:
+            continue
         label = str(raw_elem.get("label") or "image").strip()
         chart_type = raw_elem.get("chart_type")
         visual_cat = normalize_visual_category(chart_type or label)
@@ -247,7 +346,7 @@ def detect_page_layout(
                 "chart_type": chart_type,
                 "visual_category": visual_cat,
                 "title": str(raw_elem.get("title") or "").strip(),
-                "box_2d": _clamp_box(raw_elem.get("box_2d", [0, 0, 1000, 1000])),
+                "box_2d": norm_box,
                 "description": str(raw_elem.get("description") or "").strip(),
             }
         )
@@ -259,40 +358,93 @@ def analyze_document_pages(
     model_name: Optional[str] = None,
     api_key: Optional[str] = None,
 ) -> Dict[int, List[Dict[str, Any]]]:
-    """Run Layer 2 VLM layout detection concurrently and attach surrounding_context to each region."""
+    """Run Hybrid Layer 2 layout detection (PDF-native geometry first, VLM fallback) + context linking."""
     resolved_model = _validate_model_and_key(model_name, api_key)
+    total_pages = len(pages_data)
 
-    def _process(page: Dict[str, Any]):
-        if page.get("has_graphics", True):
-            elems = detect_page_layout(
-                image_b64=page["img_b64"],
-                page_num=page["page_num"],
-                model_name=resolved_model,
-                api_key=api_key,
-            )
-        else:
-            elems = []
+    # Identify pages that still need VLM layout detection (scanned PDFs / standalone images)
+    vlm_needed_pages = [
+        page
+        for page in pages_data
+        if not (page.get("native_visual_boxes") or [])
+        and page.get("has_graphics", True)
+        and (not page.get("has_text_layer", True) or page.get("is_single_image", False))
+    ]
+
+    def _process_vlm(page: Dict[str, Any]):
+        elems = detect_page_layout(
+            image_b64=page["img_b64"],
+            page_num=page["page_num"],
+            model_name=resolved_model,
+            api_key=api_key,
+        )
+        # Standalone image fallback: guarantee full-image clickable box if 3B VLM returns empty/tiny boxes
+        if not elems and page.get("is_single_image", False):
+            elems = [
+                {
+                    "id": f"elem_{page['page_num']}_1",
+                    "type": "box",
+                    "label": "chart_or_visual",
+                    "chart_type": None,
+                    "visual_category": "chart",
+                    "title": "Toàn bộ hình ảnh / biểu đồ tải lên",
+                    "box_2d": [15, 15, 985, 985],
+                    "description": "Bấm trực tiếp vào hình để VLM phân tích chi tiết (hoặc dùng Khoanh vùng).",
+                }
+            ]
         return page["page_num"], elems
 
-    with ThreadPoolExecutor(max_workers=MAX_LAYOUT_WORKERS) as executor:
-        raw_results = dict(executor.map(_process, pages_data))
+    vlm_results: Dict[int, List[Dict[str, Any]]] = {}
+    if vlm_needed_pages:
+        with ThreadPoolExecutor(max_workers=MAX_LAYOUT_WORKERS) as executor:
+            vlm_results = dict(executor.map(_process_vlm, vlm_needed_pages))
 
-    # Attach per-region surrounding_context (caption + nearby paragraphs + adjacent page snippets)
     enriched_results: Dict[int, List[Dict[str, Any]]] = {}
-    total_pages = len(pages_data)
     for idx, page in enumerate(pages_data):
         p_num = page["page_num"]
         prev_text = pages_data[idx - 1].get("text", "") if idx > 0 else ""
         next_text = pages_data[idx + 1].get("text", "") if idx + 1 < total_pages else ""
-        page_elems = raw_results.get(p_num, [])
 
-        for elem in page_elems:
-            elem["surrounding_context"] = extract_surrounding_context(
-                page_data=page,
-                box_2d=elem["box_2d"],
-                prev_page_text=prev_text,
-                next_page_text=next_text,
-            )
-        enriched_results[p_num] = page_elems
+        native_boxes = page.get("native_visual_boxes") or []
+        if native_boxes:
+            page_elems: List[Dict[str, Any]] = []
+            for e_idx, nb in enumerate(native_boxes, start=1):
+                box_2d = _clamp_box(nb["box_2d"])
+                ctx = extract_surrounding_context(
+                    page_data=page,
+                    box_2d=box_2d,
+                    prev_page_text=prev_text,
+                    next_page_text=next_text,
+                )
+                meta = _infer_metadata_from_context(
+                    context_info=ctx,
+                    page_num=p_num,
+                    idx=e_idx,
+                    source=nb.get("source", "pdf_image"),
+                )
+                page_elems.append(
+                    {
+                        "id": f"elem_{p_num}_{e_idx}",
+                        "type": meta["type"],
+                        "label": meta["label"],
+                        "chart_type": meta["chart_type"],
+                        "visual_category": meta["visual_category"],
+                        "title": meta["title"],
+                        "box_2d": box_2d,
+                        "description": meta["description"],
+                        "surrounding_context": ctx,
+                    }
+                )
+            enriched_results[p_num] = page_elems
+        else:
+            page_elems = vlm_results.get(p_num, [])
+            for elem in page_elems:
+                elem["surrounding_context"] = extract_surrounding_context(
+                    page_data=page,
+                    box_2d=elem["box_2d"],
+                    prev_page_text=prev_text,
+                    next_page_text=next_text,
+                )
+            enriched_results[p_num] = page_elems
 
     return enriched_results

@@ -1,5 +1,8 @@
 """REST API endpoints for document ingestion, layout analysis, and interactive visual grounding."""
 
+import http.client
+import socket
+import ssl
 import urllib.error
 import uuid
 from typing import Any, Dict, List, Optional
@@ -50,12 +53,26 @@ def _error_response(exc: Exception) -> JSONResponse:
             {"success": False, "error_type": "upstream_vlm_error", "error": msg},
             status_code=status,
         )
-    if isinstance(exc, urllib.error.URLError):
+    if isinstance(
+        exc,
+        (
+            urllib.error.URLError,
+            http.client.HTTPException,
+            ConnectionError,
+            TimeoutError,
+            socket.timeout,
+            ssl.SSLError,
+        ),
+    ):
+        reason = getattr(exc, "reason", None) or str(exc)
         return JSONResponse(
             {
                 "success": False,
                 "error_type": "network_error",
-                "error": f"Không thể kết nối tới OpenRouter API: {exc.reason}",
+                "error": (
+                    f"Không thể kết nối tới VLM API (đã tự động thử lại): {reason}. "
+                    "Hãy kiểm tra kết nối mạng/VPN hoặc thử tải lại."
+                ),
             },
             status_code=502,
         )
